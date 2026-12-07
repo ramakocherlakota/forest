@@ -98,6 +98,7 @@
             time: state.time,
             panelOpen: state.panelOpen,
             panelSize: state.panelSize,
+            sound: state.sound,
             trees: trees.filter((t) => !t.leaving).map((t) => ({
               shape: t.shape, color: t.color, size: t.size, x: t.x, z: t.z, seed: t.seed,
             })),
@@ -121,9 +122,124 @@
     time: saved.time || 'day',
     panelOpen: typeof saved.panelOpen === 'boolean' ? saved.panelOpen : true,
     panelSize: Object.assign({ bottom: null, side: null }, saved.panelSize),
+    sound: saved.sound === true, // off unless turned on
   };
   if (!F.ANIMALS[state.animal.kind]) state.animal.kind = 'fox';
   if (!F.TREE_SHAPES.some((s) => s.id === state.tree.shape)) state.tree.shape = 'round';
+
+  // ---------- gentle sounds (off by default) ----------
+
+  const Sound = (() => {
+    let ac = null;
+    let lastAmbient = -10;
+    function audio() {
+      if (!state.sound || document.visibilityState !== 'visible') return null;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!ac) ac = new AC();
+      if (ac.state === 'suspended') ac.resume();
+      return ac;
+    }
+    function tone(freq, start, dur, vol, opts) {
+      const a = audio();
+      if (!a) return;
+      opts = opts || {};
+      const t0 = a.currentTime + start;
+      const o = a.createOscillator();
+      const g = a.createGain();
+      o.type = opts.type || 'sine';
+      o.frequency.setValueAtTime(freq, t0);
+      if (opts.to) o.frequency.exponentialRampToValueAtTime(opts.to, t0 + dur * 0.8);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(vol, t0 + (opts.attack || 0.015));
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g);
+      g.connect(a.destination);
+      o.start(t0);
+      o.stop(t0 + dur + 0.05);
+    }
+    let noiseBuf = null;
+    function hush(dur, vol, freq) {
+      // Soft filtered noise, like leaves.
+      const a = audio();
+      if (!a) return;
+      if (!noiseBuf) {
+        noiseBuf = a.createBuffer(1, a.sampleRate, a.sampleRate);
+        const d = noiseBuf.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      }
+      const src = a.createBufferSource();
+      src.buffer = noiseBuf;
+      const f = a.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = freq;
+      f.Q.value = 0.8;
+      const g = a.createGain();
+      const t0 = a.currentTime;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(vol, t0 + dur * 0.3);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      src.connect(f);
+      f.connect(g);
+      g.connect(a.destination);
+      src.start(t0);
+      src.stop(t0 + dur + 0.05);
+    }
+    // Each animal always says hello with its own notes.
+    const NOTES = { fox: 523, bunny: 659, deer: 440, squirrel: 784, hedgehog: 587, raccoon: 494, bear: 392, bird: 880, owl: 330 };
+    const api = {
+      hello(kind) {
+        if (kind === 'bird') return api.chirp(true);
+        if (kind === 'owl') return api.hoot(true);
+        const f = NOTES[kind] || 523;
+        tone(f, 0, 0.2, 0.06);
+        tone(f * 1.25, 0.12, 0.28, 0.05);
+      },
+      chirp(force) {
+        if (!force && !ambientOk()) return;
+        const n = 2 + Math.floor(Math.random() * 2);
+        const base = 2300 + Math.random() * 500;
+        for (let i = 0; i < n; i++) tone(base, i * 0.11, 0.08, 0.022, { to: base * 1.35 });
+      },
+      hoot(force) {
+        if (!force && !ambientOk()) return;
+        tone(392, 0, 0.32, 0.045, { to: 350, attack: 0.06 });
+        tone(392, 0.45, 0.42, 0.04, { to: 340, attack: 0.06 });
+      },
+      rustle() {
+        hush(0.5, 0.05, 1800);
+        hush(0.35, 0.025, 3500);
+      },
+      flutter() {
+        tone(1568, 0, 0.16, 0.025);
+        tone(2093, 0.07, 0.2, 0.02);
+      },
+      plant() {
+        tone(392, 0, 0.18, 0.05);
+        tone(523, 0.1, 0.18, 0.05);
+        tone(659, 0.2, 0.3, 0.05);
+      },
+      bye() {
+        tone(523, 0, 0.18, 0.045);
+        tone(392, 0.12, 0.3, 0.04);
+      },
+      tick() {
+        tone(660, 0, 0.1, 0.035);
+      },
+      chime() {
+        tone(784, 0, 0.4, 0.05);
+        tone(988, 0.13, 0.4, 0.05);
+        tone(1175, 0.26, 0.6, 0.05);
+      },
+    };
+    // Background sounds (birds, owls) stay rare, so the forest is calm.
+    function ambientOk() {
+      if (clock - lastAmbient < 2.5) return false;
+      lastAmbient = clock;
+      return true;
+    }
+    return api;
+  })();
 
   let trees = [];
   let animals = [];
@@ -197,6 +313,7 @@
     trees.push(t);
     sortTrees();
     afterCountChange();
+    Sound.plant();
   }
 
   function removeTree() {
@@ -205,6 +322,7 @@
     const t = live.reduce((a, b) => (b.id > a.id ? b : a)); // the newest one
     t.leaving = true;
     afterCountChange();
+    Sound.bye();
   }
 
   function sortTrees() {
@@ -259,6 +377,7 @@
     bringIn(a);
     animals.push(a);
     afterCountChange();
+    Sound.hello(a.kind);
   }
 
   function removeAnimal() {
@@ -269,6 +388,7 @@
       if (kindOf(a).flies) flyAway(a);
       else if (a.st === 'out') animals.splice(i, 1);
       else startRun(a, { type: 'away' });
+      Sound.bye();
       break;
     }
     afterCountChange();
@@ -563,6 +683,8 @@
         a.facing = -a.facing;
         a.turnT = rand(2, 6);
         if (!owl) a.hop = Math.max(a.hop, 0.6);
+        if (!owl && state.time !== 'night' && Math.random() < 0.35) Sound.chirp();
+        if (owl && state.time === 'night' && Math.random() < 0.25) Sound.hoot();
       }
       if (a.timer <= 0 || a.leaving) flyNext(a);
     } else if (a.st === 'fly') {
@@ -593,6 +715,11 @@
           a.st = 'perch';
           a.tree = th.tree;
           a.perchI = th.i;
+          if (owl) {
+            if (state.time === 'night' || Math.random() < 0.3) Sound.hoot();
+          } else if (state.time !== 'night') {
+            Sound.chirp();
+          }
           a.timer = owl ? rand(8, 18) : rand(4, 10);
           a.turnT = rand(1.5, 5);
         } else if (th.type === 'sky') {
@@ -1158,6 +1285,7 @@
 
   function hello(a) {
     a.hop = 1;
+    Sound.hello(a.kind);
     const k = kindOf(a);
     hearts(a.x, a.y - k.top * animalScale(a));
     if (a.st === 'peek') a.timer = Math.max(a.timer, 1.5);
@@ -1165,6 +1293,7 @@
 
   function rustle(t) {
     t.rustle = 1;
+    Sound.rustle();
     leavesFrom(t);
     for (const a of animals) {
       if (a.leaving) continue;
@@ -1207,7 +1336,10 @@
     if (cancelled) return;
     if (p.animal) hello(p.animal);
     else if (p.tree) rustle(p.tree);
-    else butterfly(p.x, p.y);
+    else {
+      butterfly(p.x, p.y);
+      Sound.flutter();
+    }
   }
   canvas.addEventListener('pointerup', (ev) => endPress(ev, false));
   canvas.addEventListener('pointercancel', (ev) => endPress(ev, true));
@@ -1279,6 +1411,7 @@
       b.title = name;
       b.dataset.value = hex;
       b.addEventListener('click', () => {
+        Sound.tick();
         state[key].color = hex;
         refreshControls();
         save();
@@ -1299,6 +1432,7 @@
       label.textContent = item.label;
       b.append(cv, label);
       b.addEventListener('click', () => {
+        Sound.tick();
         state[key][field] = item.id;
         refreshControls();
         save();
@@ -1317,6 +1451,7 @@
       b.title = s.label;
       b.textContent = s.icon;
       b.addEventListener('click', () => {
+        Sound.tick();
         state[key] = s.id;
         if (key === 'time') buildScene();
         refreshControls();
@@ -1343,6 +1478,9 @@
     for (const p of document.querySelectorAll('.page')) p.hidden = p.dataset.page !== state.mode;
     markSelected($('times'), state.time);
     markSelected($('speeds'), state.speed);
+    const soundBtn = $('sound');
+    soundBtn.textContent = state.sound ? '🔈 Sound on' : '🔇 Sound off';
+    soundBtn.setAttribute('aria-pressed', state.sound ? 'true' : 'false');
 
     const tr = state.tree;
     const an = state.animal;
@@ -1537,6 +1675,13 @@
     setupDivider();
     applyPanelSize();
     $('hidePanel').addEventListener('click', () => setPanel(false));
+    $('sound').addEventListener('click', (ev) => {
+      bump(ev.currentTarget);
+      state.sound = !state.sound;
+      if (state.sound) Sound.chime();
+      refreshControls();
+      save();
+    });
     $('showPanel').addEventListener('click', () => setPanel(true));
     const fsBtn = $('fullscreen');
     if (document.fullscreenEnabled) {

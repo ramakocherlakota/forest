@@ -1,6 +1,6 @@
 // Offline support. Network first (so updates show up right away),
 // falling back to the cached copy when there is no connection.
-const CACHE = 'forest-v1';
+const CACHE = 'forest-v2';
 const ASSETS = [
   './',
   'index.html',
