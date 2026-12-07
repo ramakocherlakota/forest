@@ -18,7 +18,7 @@
 <body>
   <main id="app">
     <div id="sceneWrap">
-      <canvas id="scene" role="img" aria-label="A forest. Tap a tree to rustle it. Tap an animal to say hello. Drag a tree to move it."></canvas>
+      <canvas id="scene" role="img" aria-label="A forest. Tap a tree to rustle it. Tap an animal to say hello. Tap a mushroom to make it boing. Drag a tree to move it."></canvas>
       <button id="binos" aria-pressed="false" aria-label="Binoculars: look closer at a tree" title="Binoculars">
         <svg viewBox="0 0 48 32" aria-hidden="true"><g fill="#3b3550"><rect x="13" y="5" width="8" height="10" rx="3"/><rect x="27" y="5" width="8" height="10" rx="3"/><rect x="20" y="10" width="8" height="6" rx="2"/><circle cx="13" cy="20" r="10"/><circle cx="35" cy="20" r="10"/></g><g fill="#9fd4f5"><circle cx="13" cy="20" r="6"/><circle cx="35" cy="20" r="6"/></g><g fill="#fff" opacity=".8"><circle cx="11" cy="18" r="2"/><circle cx="33" cy="18" r="2"/></g></svg>
         <span class="x" hidden>✕</span>
@@ -34,6 +34,7 @@
         <div class="modes" role="tablist">
           <button class="mode" role="tab" data-mode="trees">🌳 Trees</button>
           <button class="mode" role="tab" data-mode="animals">🦊 Animals</button>
+          <button class="mode" role="tab" data-mode="mushrooms">🍄 Mushrooms</button>
         </div>
         <div class="row top">
           <div id="previewWrap">
@@ -59,6 +60,14 @@
         <div class="group"><h2>Animal</h2><div class="choices" id="kinds"></div></div>
         <div class="group"><h2>Color</h2><div class="swatches" id="animalColors"></div></div>
         <div class="group"><h2>Size</h2><div class="choices" id="animalSizes"></div></div>
+      </div>
+
+      <div class="page" data-page="mushrooms">
+        <p class="hint">Tap a mushroom to make it boing.</p>
+        <div class="group"><h2>Mushroom</h2><div class="choices" id="mushKinds"></div></div>
+        <div class="group"><h2>Color</h2><div class="swatches" id="mushColors"></div></div>
+        <div class="group"><h2>Size</h2><div class="choices" id="mushSizes"></div></div>
+        <div class="group"><h2>Grows on</h2><div class="choices" id="mushWhere"></div></div>
       </div>
 
       <div class="row bottom">

@@ -15,6 +15,8 @@
   // ---------- helpers ----------
 
   function hexToRgb(hex) {
+    const m = /^rgb\((\d+),(\d+),(\d+)\)$/.exec(String(hex).replace(/\s/g, ''));
+    if (m) return [+m[1], +m[2], +m[3]];
     let h = String(hex).replace('#', '');
     if (h.length === 3) h = h.split('').map((c) => c + c).join('');
     const n = parseInt(h, 16) || 0;
@@ -88,13 +90,20 @@
     { id: 'tall', label: 'Tall' },
     { id: 'blossom', label: 'Blossom' },
     { id: 'bush', label: 'Bush' },
+    { id: 'stump', label: 'Stump' },
   ];
 
   const TRUNK = '#8b5e3c';
   const TREE_LINE = 'rgba(40,30,20,0.28)';
 
   // How wide the trunk is at its narrowest (animals can hide behind this).
-  const TRUNK_HALF = { pine: 0.05, round: 0.045, birch: 0.033, tall: 0.035, blossom: 0.045, bush: 0.12 };
+  const TRUNK_HALF = { pine: 0.05, round: 0.045, birch: 0.033, tall: 0.035, blossom: 0.045, bush: 0.12, stump: 0.44 };
+
+  // Up to this height (0..1) the trunk shows below the leaves; shelf mushrooms grow there.
+  const TRUNK_CLEAR = { pine: 0.1, round: 0.38, birch: 0.58, tall: 0.07, blossom: 0.38, bush: 0, stump: 0.8 };
+
+  // The flat top of a stump, in tree units.
+  const STUMP_TOP = { y: -0.84, rx: 0.42, ry: 0.12 };
 
   // Places a bird can sit, in tree units.
   const PERCHES = {
@@ -104,6 +113,7 @@
     tall: [[0, -1.0]],
     blossom: [[0, -0.95], [-0.21, -0.43]],
     bush: [[0.02, -0.97], [-0.4, -0.65]],
+    stump: [[-0.18, -0.84], [0.2, -0.85]],
   };
 
   const PINE_TIERS = [0, 1, 2, 3].map((i) => ({ b: 0.1 + i * 0.19, t: 0.1 + i * 0.19 + 0.36, w: 0.36 - i * 0.075 }));
@@ -147,6 +157,10 @@
         if (up < 0.08) return 0.035;
         const k = (up - 0.06) / 0.94;
         return k > 0 && k < 1 ? 0.17 * Math.pow(Math.sin(Math.PI * Math.pow(k, 0.85)), 0.8) : 0;
+      }
+      case 'stump': {
+        if (up < 0.12) return 0.44 + (0.12 - up) * 1.2; // roots
+        return up < 0.86 ? 0.44 : 0;
       }
       case 'bush': {
         if (up < 0.35) return 0.72;
@@ -409,6 +423,63 @@
         break;
       }
 
+      case 'stump': {
+        const T = STUMP_TOP;
+        // Roots.
+        ctx.fillStyle = shade(TRUNK, -0.08);
+        ctx.strokeStyle = TREE_LINE;
+        for (const sx of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(sx * 0.3, -0.3);
+          ctx.quadraticCurveTo(sx * 0.48, -0.08, sx * 0.64, 0.01);
+          ctx.lineTo(sx * 0.3, 0.02);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        // Body: a short, wide piece of trunk.
+        ctx.beginPath();
+        ctx.moveTo(-0.46, 0.02);
+        ctx.quadraticCurveTo(-0.4, -0.4, -T.rx, T.y);
+        ctx.lineTo(T.rx, T.y);
+        ctx.quadraticCurveTo(0.4, -0.4, 0.46, 0.02);
+        ctx.closePath();
+        const g = ctx.createLinearGradient(-0.46, 0, 0.46, 0);
+        g.addColorStop(0, shade(TRUNK, 0.12));
+        g.addColorStop(0.6, TRUNK);
+        g.addColorStop(1, shade(TRUNK, -0.3));
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.stroke();
+        // Bark lines.
+        ctx.strokeStyle = shade(TRUNK, -0.35);
+        ctx.lineWidth = 0.018;
+        for (let i = 0; i < 6; i++) {
+          const x = -0.33 + i * 0.13 + (rnd() - 0.5) * 0.04;
+          const y0 = -0.1 - rnd() * 0.15;
+          ctx.beginPath();
+          ctx.moveTo(x, y0);
+          ctx.quadraticCurveTo(x + (rnd() - 0.5) * 0.06, y0 - 0.3, x + (rnd() - 0.5) * 0.04, y0 - 0.45 - rnd() * 0.12);
+          ctx.stroke();
+        }
+        ctx.lineWidth = 0.012;
+        // The cut top, with its rings.
+        ell(ctx, 0, T.y, T.rx, T.ry, 0, '#e8c497', TREE_LINE);
+        ctx.strokeStyle = 'rgba(150,100,60,0.55)';
+        for (const k of [0.75, 0.5, 0.26]) {
+          ctx.beginPath();
+          ctx.ellipse(0.02, T.y, T.rx * k, T.ry * k, 0, 0, TAU);
+          ctx.stroke();
+        }
+        circ(ctx, 0.02, T.y, 0.02, 'rgba(150,100,60,0.6)');
+        // Moss, in the chosen leaf color.
+        for (const [x, y, r] of [[-0.4, -0.04, 0.11], [-0.24, 0.0, 0.08], [0.44, -0.01, 0.08], [-0.3, -0.83, 0.08]]) {
+          ell(ctx, x, y, r * 1.3, r * 0.6, 0, c, TREE_LINE);
+          ell(ctx, x - r * 0.3, y - r * 0.2, r * 0.5, r * 0.22, 0, shade(c, 0.3));
+        }
+        break;
+      }
+
       case 'bush': {
         const list = [
           [-0.42, -0.3, 0.3],
@@ -437,6 +508,149 @@
         break;
       }
     }
+  }
+
+  // ---------- mushrooms ----------
+
+  const MUSHROOMS = {
+    toadstool: { label: 'Toadstool', main: '#e63946' },
+    button: { label: 'Button', main: '#c9a27e' },
+    tall: { label: 'Tall', main: '#d6a35c' },
+    shelf: { label: 'Shelf', main: '#e0913f' },
+    glowing: { label: 'Glowing', main: '#5fd8c8', glows: true },
+  };
+  const STEM = '#f6ecdc';
+  const MLINE = 'rgba(70,40,30,0.35)';
+
+  /** One mushroom cap on a stem, standing at (0,0), in units of the cap radius. */
+  function capAndStem(ctx, col, stemH, stemW, capW, capH, spots, bell) {
+    // Stem.
+    ctx.beginPath();
+    ctx.moveTo(-stemW * 0.55, 0);
+    ctx.quadraticCurveTo(-stemW * 0.4, -stemH * 0.5, -stemW * 0.5, -stemH);
+    ctx.lineTo(stemW * 0.5, -stemH);
+    ctx.quadraticCurveTo(stemW * 0.4, -stemH * 0.5, stemW * 0.55, 0);
+    ctx.closePath();
+    ctx.fillStyle = STEM;
+    ctx.fill();
+    ctx.strokeStyle = MLINE;
+    ctx.stroke();
+    // Underside.
+    ell(ctx, 0, -stemH, capW * 0.9, capH * 0.18, 0, shade(col, -0.35));
+    // Cap.
+    ctx.beginPath();
+    ctx.moveTo(-capW, -stemH);
+    if (bell) {
+      ctx.quadraticCurveTo(-capW * 0.9, -stemH - capH * 0.9, 0, -stemH - capH);
+      ctx.quadraticCurveTo(capW * 0.9, -stemH - capH * 0.9, capW, -stemH);
+    } else {
+      ctx.bezierCurveTo(-capW, -stemH - capH * 1.33, capW, -stemH - capH * 1.33, capW, -stemH);
+    }
+    ctx.quadraticCurveTo(0, -stemH + capH * 0.18, -capW, -stemH);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(-capW, -stemH - capH, capW, -stemH);
+    g.addColorStop(0, shade(col, 0.25));
+    g.addColorStop(1, shade(col, -0.15));
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.stroke();
+    if (spots) {
+      for (const [x, y, r] of spots) circ(ctx, x * capW, -stemH - y * capH, r * capW, 'rgba(255,255,255,0.92)');
+    }
+    // Shine.
+    ell(ctx, -capW * 0.38, -stemH - capH * 0.62, capW * 0.2, capH * 0.12, -0.5, 'rgba(255,255,255,0.35)');
+  }
+
+  /**
+   * Draw a mushroom standing at (x, y), cap radius `size` pixels.
+   * opts: side (shelf grows out to that side), squash (0..1 boing), glow (0..1 for glowing ones at night).
+   */
+  function drawMushroom(ctx, m, x, y, size, opts) {
+    const o = opts || {};
+    const k = MUSHROOMS[m.kind] || MUSHROOMS.toadstool;
+    const col = m.color && m.color !== 'natural' ? m.color : k.main;
+    ctx.save();
+    ctx.translate(x, y);
+    const sq = o.squash || 0;
+    ctx.scale(size * (1 + sq * 0.18), size * (1 - sq * 0.22));
+    ctx.lineWidth = 0.08;
+    ctx.lineJoin = 'round';
+    switch (m.kind) {
+      case 'button':
+        capAndStem(ctx, col, 0.55, 0.5, 0.85, 0.62, [[-0.3, 0.55, 0.07], [0.25, 0.7, 0.06], [0.45, 0.35, 0.05]].map(([a, b, r]) => [a, b, r]), false);
+        break;
+      case 'tall':
+        ctx.save();
+        ctx.rotate(-0.08);
+        capAndStem(ctx, col, 1.9, 0.3, 0.62, 0.75, null, true);
+        ctx.restore();
+        break;
+      case 'shelf': {
+        // Brackets growing out of a trunk, sticking out to one side.
+        const s = o.side || 1;
+        ctx.scale(s, 1);
+        for (const [dy, w, h] of [[0.85, 0.95, 0.55], [0, 1.3, 0.7]]) {
+          const shelf = () => {
+            ctx.beginPath();
+            ctx.moveTo(0, -dy - h);
+            ctx.ellipse(0, -dy, w, h, 0, -Math.PI / 2, 0);
+            ctx.ellipse(0, -dy, w, h * 0.3, 0, 0, Math.PI / 2);
+            ctx.closePath();
+          };
+          shelf();
+          const g = ctx.createLinearGradient(0, -dy - h, 0, -dy + h * 0.3);
+          g.addColorStop(0, shade(col, 0.2));
+          g.addColorStop(1, shade(col, -0.2));
+          ctx.fillStyle = g;
+          ctx.fill();
+          ctx.strokeStyle = MLINE;
+          ctx.stroke();
+          // Growth rings and a pale rim.
+          ctx.save();
+          shelf();
+          ctx.clip();
+          ctx.strokeStyle = shade(col, -0.25);
+          ctx.lineWidth = 0.05;
+          for (const k of [0.45, 0.72]) {
+            ctx.beginPath();
+            ctx.ellipse(0, -dy, w * k, h * k, 0, -Math.PI / 2, 0);
+            ctx.stroke();
+          }
+          ctx.restore();
+          ctx.beginPath();
+          ctx.ellipse(0, -dy, w * 0.97, h * 0.25, 0, 0, Math.PI / 2);
+          ctx.strokeStyle = shade(col, 0.55);
+          ctx.lineWidth = 0.1;
+          ctx.stroke();
+          ctx.lineWidth = 0.08;
+        }
+        break;
+      }
+      case 'glowing': {
+        // A little cluster of three.
+        const glow = o.glow || 0;
+        const parts = [[-0.55, 0.8, -0.18], [0.5, 0.65, 0.2], [0, 1, 0]];
+        if (glow > 0) {
+          const gr = ctx.createRadialGradient(0, -1.2, 0.2, 0, -1.2, 2.6);
+          gr.addColorStop(0, `rgba(170,255,240,${(0.55 * glow).toFixed(3)})`);
+          gr.addColorStop(1, 'rgba(170,255,240,0)');
+          ctx.fillStyle = gr;
+          ctx.fillRect(-2.6, -3.8, 5.2, 5.2);
+        }
+        for (const [dx, sc, rot] of parts) {
+          ctx.save();
+          ctx.translate(dx, 0);
+          ctx.rotate(rot);
+          ctx.scale(sc, sc);
+          capAndStem(ctx, glow > 0 ? shade(col, 0.35 * glow) : col, 1.2, 0.32, 0.6, 0.6, [[-0.2, 0.55, 0.1], [0.3, 0.4, 0.08]], true);
+          ctx.restore();
+        }
+        break;
+      }
+      default:
+        capAndStem(ctx, col, 0.9, 0.62, 1, 0.8, [[-0.45, 0.5, 0.13], [0.1, 0.78, 0.15], [0.55, 0.42, 0.1], [-0.1, 0.35, 0.08]], false);
+    }
+    ctx.restore();
   }
 
   // ---------- animals ----------
@@ -919,6 +1133,10 @@
   global.Forest = {
     TREE_SHAPES,
     TRUNK_HALF,
+    TRUNK_CLEAR,
+    STUMP_TOP,
+    MUSHROOMS,
+    drawMushroom,
     PERCHES,
     ANIMALS,
     coverHalf,

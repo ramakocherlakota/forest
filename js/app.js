@@ -19,10 +19,36 @@
   ];
 
   const TREE_SIZES = [
-    { id: 'small', label: 'Small', value: 0.3, bush: 0.1 },
-    { id: 'medium', label: 'Medium', value: 0.42, bush: 0.14 },
-    { id: 'large', label: 'Large', value: 0.55, bush: 0.18 },
+    { id: 'small', label: 'Small', value: 0.3, bush: 0.1, stump: 0.09 },
+    { id: 'medium', label: 'Medium', value: 0.42, bush: 0.14, stump: 0.12 },
+    { id: 'large', label: 'Large', value: 0.55, bush: 0.18, stump: 0.16 },
   ];
+
+  const MUSH_COLORS = [
+    ['natural', 'Natural'], ['#e63946', 'Red'], ['#ff924c', 'Orange'], ['#ffca3a', 'Yellow'],
+    ['#ff70a6', 'Pink'], ['#b388eb', 'Purple'], ['#4d96ff', 'Blue'], ['#5fd8c8', 'Teal'],
+    ['#ffffff', 'White'], ['#9c6b4e', 'Brown'],
+  ];
+
+  const MUSH_SIZES = [
+    { id: 'small', label: 'Small', value: 0.022 },
+    { id: 'medium', label: 'Medium', value: 0.03 },
+    { id: 'large', label: 'Large', value: 0.04 },
+  ];
+
+  const MUSH_WHERE = [
+    { id: 'ground', label: 'Ground' },
+    { id: 'tree', label: 'Trees' },
+    { id: 'stump', label: 'Stumps' },
+  ];
+
+  // Bushes and stumps are low: animals hide behind them and pop up over the top.
+  // edge: where they hide things, cover: how wide, clip: what pokes out above, top: their top.
+  const LOW = {
+    bush: { edge: 0.62, cover: 0.72, clip: 0.45, top: 1 },
+    stump: { edge: 0.4, cover: 0.48, clip: 0.84, top: 0.97 },
+  };
+  const isLow = (t) => !!LOW[t.shape];
 
   const ANIMAL_SIZES = [
     { id: 'small', label: 'Small', value: 0.8 },
@@ -45,6 +71,7 @@
 
   const MAX_TREES = 12;
   const MAX_ANIMALS = 16;
+  const MAX_MUSHROOMS = 24;
   const STORE_KEY = 'forest.v1';
 
   const STARTER_TREES = [
@@ -108,6 +135,7 @@
   }
 
   let saveTimer = 0;
+  const savedTrees = () => trees.filter((t) => !t.leaving);
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
@@ -125,9 +153,18 @@
             panelSize: state.panelSize,
             sound: state.sound,
             bears: 1,
-            trees: trees.filter((t) => !t.leaving).map((t) => ({
+            mush: 1,
+            mushroom: state.mushroom,
+            trees: savedTrees().map((t) => ({
               shape: t.shape, color: t.color, size: t.size, x: t.x, z: t.z, seed: t.seed,
             })),
+            mushrooms: mushrooms
+              .filter((m) => !m.leaving && (m.host == null || savedTrees().some((t) => t.id === m.host)))
+              .map((m) => ({
+                kind: m.kind, color: m.color, size: m.size, where: m.where,
+                host: m.host == null ? null : savedTrees().findIndex((t) => t.id === m.host),
+                gx: m.gx, gy: m.gy, u: m.u, side: m.side, dx: m.dx, dy: m.dy, top: m.top,
+              })),
             animals: animals.filter((a) => !a.leaving && !a.visitor).map((a) => ({ kind: a.kind, color: a.color, size: a.size })),
           })
         );
@@ -141,9 +178,10 @@
 
   const saved = load() || {};
   const state = {
-    mode: saved.mode === 'animals' ? 'animals' : 'trees',
+    mode: ['animals', 'mushrooms'].includes(saved.mode) ? saved.mode : 'trees',
     tree: Object.assign({ shape: 'round', color: '#40916c', size: 'medium' }, saved.tree),
     animal: Object.assign({ kind: 'fox', color: 'natural', size: 'medium' }, saved.animal),
+    mushroom: Object.assign({ kind: 'toadstool', color: 'natural', size: 'medium', where: 'ground' }, saved.mushroom),
     speed: saved.speed || (reduceMotion ? 'slow' : 'medium'),
     timeMode: TIMES.some((t) => t.id === saved.timeMode) ? saved.timeMode : 'cycle',
     tod: typeof saved.tod === 'number' ? saved.tod % 1 : 0.2,
@@ -276,6 +314,21 @@
       rustle() {
         hush(0.5, 0.05, 1800);
         hush(0.35, 0.025, 3500);
+      },
+      mushroom(kind) {
+        if (kind === 'grow') {
+          tone(392, 0, 0.5, 0.04, { to: 784, attack: 0.2 });
+          tone(1175, 0.42, 0.25, 0.025);
+          return;
+        }
+        if (kind === 'glowing') {
+          [1319, 1760, 2093].forEach((f, i) => tone(f, i * 0.07, 0.5, 0.025));
+          return;
+        }
+        // Boing!
+        const f = kind === 'tall' ? 420 : kind === 'shelf' ? 260 : kind === 'button' ? 380 : 320;
+        tone(f, 0, 0.32, 0.06, { to: f * 2, attack: 0.01 });
+        tone(f * 2, 0.12, 0.25, 0.03, { to: f * 1.2 });
       },
       wish() {
         [1047, 1319, 1568, 2093, 2637].forEach((f, i) => tone(f, i * 0.12, 1.2, 0.03));
@@ -528,7 +581,7 @@
 
   const treeH = (t) => {
     const s = sizeOf(TREE_SIZES, t.size);
-    return H * (t.shape === 'bush' ? s.bush : s.value);
+    return H * (s[t.shape] || s.value);
   };
   const treeX = (t) => t.x * W;
   const treeBase = (t) => groundY + t.z * H * 0.05;
@@ -574,6 +627,207 @@
 
   function sortTrees() {
     trees.sort((a, b) => a.z - b.z);
+  }
+
+  // ---------- mushrooms ----------
+
+  let mushrooms = [];
+  const mushSize = (m) => H * sizeOf(MUSH_SIZES, m.size).value;
+  const liveMushrooms = () => mushrooms.filter((m) => !m.leaving);
+  const groundMY = (m) => groundY + (0.012 + m.gy * 0.07) * H;
+
+  function makeMushroom(look) {
+    return {
+      id: nextId++,
+      kind: look.kind,
+      color: look.color || 'natural',
+      size: look.size || 'medium',
+      where: look.where || 'ground',
+      host: null,
+      gx: 0.5, gy: 0.5, u: 0.1, side: 1, dx: 0, dy: 0, top: false,
+      grow: 1,
+      boing: 0,
+      leaving: false,
+    };
+  }
+
+  function hostsFor(where) {
+    return liveTrees().filter((t) => (where === 'stump' ? t.shape === 'stump' : !isLow(t)));
+  }
+
+  /** Find somewhere for a mushroom to grow. False if there is nowhere (no trees or stumps). */
+  function placeMushroom(m) {
+    let where = m.where;
+    if (m.kind === 'shelf' && where === 'ground') where = hostsFor('tree').length ? 'tree' : 'stump';
+    if (where === 'ground') {
+      // A spot in the grass, not too close to the other mushrooms.
+      let best = null;
+      let bestD = -1;
+      for (let i = 0; i < 30; i++) {
+        const gx = rand(0.03, 0.97);
+        const gy = Math.random();
+        let d = Infinity;
+        for (const o of mushrooms) if (o.host == null && !o.leaving) d = Math.min(d, Math.hypot(o.gx - gx, (o.gy - gy) * 0.08));
+        if (d > bestD) {
+          bestD = d;
+          best = [gx, gy];
+        }
+      }
+      m.host = null;
+      [m.gx, m.gy] = best;
+      return true;
+    }
+    const hosts = hostsFor(where);
+    if (!hosts.length) return false;
+    const count = (t) => mushrooms.filter((o) => o.host === t.id && !o.leaving).length;
+    const fewest = Math.min(...hosts.map(count));
+    const t = pick(hosts.filter((h) => count(h) === fewest));
+    m.host = t.id;
+    m.side = Math.random() < 0.5 ? -1 : 1;
+    m.top = false;
+    if (m.kind === 'shelf') {
+      m.u = where === 'stump' ? rand(0.25, 0.6) : rand(0.03, Math.max(0.06, F.TRUNK_CLEAR[t.shape] * 0.75));
+    } else if (where === 'stump') {
+      m.top = true;
+      m.dx = rand(-0.28, 0.28);
+      m.dy = rand(-0.04, 0.06);
+    } else {
+      m.dx = rand(0.1, 0.9);
+    }
+    return true;
+  }
+
+  /** Where a mushroom on a tree sits, in pixels from the tree's base. */
+  function hostedLocal(m, t, h, size) {
+    if (m.kind === 'shelf') return { x: m.side * (F.coverHalf(t.shape, m.u) * h - size * 0.1), y: -m.u * h };
+    if (m.top) return { x: m.dx * h, y: (F.STUMP_TOP.y + m.dy) * h };
+    return { x: m.side * (F.TRUNK_HALF[t.shape] * h + size * (0.7 + m.dx)), y: size * 0.1 };
+  }
+
+  const growEase = (k) => (k >= 1 ? 1 : 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2)); // a little overshoot
+
+  /** Draw a mushroom where it grows. glow > 0 draws the glowing ones lit up (at night). */
+  function paintMushroom(m, glow) {
+    const size = mushSize(m) * growEase(m.grow);
+    if (size < 0.5) return;
+    const opts = { side: m.side, squash: Math.sin(m.boing * Math.PI * 4) * m.boing, glow };
+    if (m.host == null) {
+      F.drawMushroom(ctx, m, m.gx * W, groundMY(m), size, opts);
+      return;
+    }
+    const t = trees.find((tr) => tr.id === m.host);
+    if (!t) return;
+    const h = treeH(t) * t.grow;
+    if (h < 1) return;
+    const s = size * t.grow;
+    const p = hostedLocal(m, t, h, s);
+    ctx.save();
+    ctx.translate(treeX(t), treeBase(t));
+    ctx.rotate(treeSway(t));
+    F.drawMushroom(ctx, m, p.x, p.y, s, opts);
+    ctx.restore();
+  }
+
+  /** Middle of a mushroom on the screen (world pixels), for tapping. */
+  function mushroomCenter(m) {
+    const size = mushSize(m);
+    if (m.host == null) return { x: m.gx * W, y: groundMY(m) - size * 0.8, r: size };
+    const t = treeById(m.host);
+    if (!t) return null;
+    const h = treeH(t);
+    const p = hostedLocal(m, t, h, size);
+    const x = treeX(t) + p.x + (m.kind === 'shelf' ? m.side * size * 0.6 : 0);
+    return { x, y: treeBase(t) + p.y - size * (m.kind === 'shelf' ? 0.4 : m.kind === 'tall' ? 1.6 : 0.8), r: size };
+  }
+
+  function hitMushroom(px, py) {
+    let best = null;
+    let bestD = Infinity;
+    for (const m of mushrooms) {
+      if (m.leaving || m.grow < 0.5) continue;
+      const c = mushroomCenter(m);
+      if (!c) continue;
+      const d = Math.hypot(px - c.x, py - c.y);
+      if (d < c.r * 1.5 + 8 && d < bestD) {
+        bestD = d;
+        best = m;
+      }
+    }
+    return best;
+  }
+
+  function boing(m) {
+    m.boing = 1;
+    const c = mushroomCenter(m);
+    if (c) spores(c.x, c.y - c.r * 0.3, m.kind === 'glowing');
+    Sound.mushroom(m.kind);
+  }
+
+  function spores(x, y, glowy) {
+    for (let i = 0; i < 9; i++) {
+      particles.push({
+        type: 'spore',
+        x: x + rand(-6, 6),
+        y,
+        vx: rand(-18, 18),
+        vy: -rand(14, 34),
+        ph: Math.random() * TAU,
+        r: rand(1.4, 2.8),
+        color: glowy ? '#c4fff4' : pick(['#fff8e0', '#ffe9a8', '#ffffff']),
+        life: rand(1.4, 2.2),
+        max: 2.2,
+      });
+    }
+  }
+
+  function addMushroom() {
+    if (liveMushrooms().length >= MAX_MUSHROOMS) return;
+    const m = makeMushroom(state.mushroom);
+    if (!placeMushroom(m)) {
+      note(m.where === 'stump' ? 'Plant a stump first! 🪵' : 'Plant a tree first! 🌳');
+      return;
+    }
+    m.grow = 0;
+    mushrooms.push(m);
+    afterCountChange();
+    Sound.mushroom('grow');
+  }
+
+  function removeMushroom() {
+    const live = liveMushrooms();
+    if (!live.length) return;
+    live[live.length - 1].leaving = true;
+    afterCountChange();
+    Sound.bye();
+  }
+
+  function updateMushrooms(dt) {
+    for (const m of mushrooms) {
+      if (m.leaving) m.grow = Math.max(0, m.grow - dt * 2.5);
+      else if (m.grow < 1) m.grow = Math.min(1, m.grow + dt * 0.9);
+      m.boing = Math.max(0, m.boing - dt * 1.4);
+    }
+    mushrooms = mushrooms.filter(
+      (m) => !(m.leaving && m.grow <= 0) && (m.host == null || trees.some((t) => t.id === m.host))
+    );
+  }
+
+  /** A first handful of mushrooms (and a stump to grow some on). */
+  function giftMushrooms() {
+    if (!trees.some((t) => t.shape === 'stump' && !t.leaving) && liveTrees().length < MAX_TREES) {
+      trees.push(makeTree({ shape: 'stump', color: '#52b788', size: 'medium', x: freeSpot(), z: 0.95 }));
+      sortTrees();
+    }
+    const gifts = [
+      ['toadstool', 'ground', 'medium'], ['tall', 'ground', 'small'], ['shelf', 'tree', 'medium'],
+      ['button', 'stump', 'small'], ['toadstool', 'stump', 'small'], ['glowing', 'ground', 'medium'],
+      ['toadstool', 'tree', 'small'],
+    ];
+    for (const [kind, where, size] of gifts) {
+      if (mushrooms.length >= MAX_MUSHROOMS) break;
+      const m = makeMushroom({ kind, where, size, color: 'natural' });
+      if (placeMushroom(m)) mushrooms.push(m);
+    }
   }
 
   // ---------- animals ----------
@@ -645,8 +899,8 @@
 
   /** Can this animal hide behind that tree? (Bushes are only for small ones.) */
   function fits(a, t) {
-    if (t.shape !== 'bush') return true;
-    return kindOf(a).top * animalScale(a) < treeH(t) * 0.92;
+    if (!isLow(t)) return true;
+    return kindOf(a).top * animalScale(a) < treeH(t) * LOW[t.shape].top * 1.05;
   }
 
   function groundTarget(a, entering) {
@@ -673,7 +927,7 @@
   /** Where the trunk (or bush) hides things, on side s. */
   function clipEdge(t, s) {
     const h = treeH(t);
-    if (t.shape === 'bush') return treeX(t) - s * 0.62 * h;
+    if (isLow(t)) return treeX(t) - s * LOW[t.shape].edge * h;
     return treeX(t) + s * F.TRUNK_HALF[t.shape] * h;
   }
 
@@ -682,11 +936,13 @@
     const k = kindOf(a);
     const sc = animalScale(a);
     const h = treeH(t);
-    if (t.shape === 'bush') {
+    if (isLow(t)) {
+      const L = LOW[t.shape];
       const base = treeBase(t);
-      const clipY = base - h * 0.45;
+      const clipY = base - h * L.clip;
       const y0 = clipY + k.top * sc + 2;
-      const y1 = Math.min(base, base - h + -k.head[1] * sc);
+      const lift = t.shape === 'stump' ? k.head[2] * sc * 0.8 : 0; // chin over the edge
+      const y1 = Math.min(base, base - h * L.top - lift - k.head[1] * sc);
       return { x: treeX(t) + a.bushOff * h, y: y0 + (y1 - y0) * ease(p) };
     }
     const up = clamp((-k.head[1] * sc) / h, 0, 1);
@@ -700,8 +956,8 @@
     a.st = 'peek';
     a.tree = t.id;
     a.side = Math.random() < 0.5 ? -1 : 1;
-    if (t.shape === 'bush') {
-      a.bushOff = rand(-0.3, 0.3);
+    if (isLow(t)) {
+      a.bushOff = rand(-0.3, 0.3) * (t.shape === 'stump' ? 0.8 : 1);
       a.facing = Math.random() < 0.5 ? -1 : 1;
     } else {
       a.facing = a.side;
@@ -720,7 +976,7 @@
     if (target.type === 'away' && t) dir = Math.random() < 0.5 ? -1 : 1;
     if (t && (a.st === 'hide' || a.st === 'peek')) {
       // Slip out from behind the tree on the side we are heading to.
-      if (t.shape === 'bush') {
+      if (isLow(t)) {
         a.x = treeX(t);
       } else {
         a.x = peekPos(a, t, dir, 0).x;
@@ -756,7 +1012,7 @@
           if (a.zT <= 0) {
             a.zT = rand(2.5, 4.5);
             const h = treeH(t);
-            sleepyZ(treeX(t) + rand(-0.05, 0.05) * h, treeBase(t) - h * (t.shape === 'bush' ? 0.95 : 0.3));
+            sleepyZ(treeX(t) + rand(-0.05, 0.05) * h, treeBase(t) - h * (isLow(t) ? LOW[t.shape].top * 0.95 : 0.3));
           }
           break;
         }
@@ -829,7 +1085,7 @@
             break;
           }
           const done =
-            t.shape === 'bush'
+            isLow(t)
               ? (a.x - treeX(t)) * a.dir >= 0
               : (backX - clipEdge(t, -a.dir)) * a.dir > 0;
           if (done) {
@@ -898,7 +1154,7 @@
     }
     // Bats like to hang under a branch, not sit on a treetop.
     if (a.kind === 'bat') {
-      const branches = list.filter((c) => c.i > 0);
+      const branches = list.filter((c) => c.i > 0 && treeById(c.tree).shape !== 'stump');
       if (branches.length) return branches;
     }
     return list;
@@ -1188,7 +1444,7 @@
     const inward = look.tx >= treeX(t) ? 1 : -1;
     const side = a.slot % 2 ? -inward : inward;
     const row = Math.floor(a.slot / 2);
-    const cover = (t.shape === 'bush' ? 0.72 : Math.max(F.coverHalf(t.shape, 0.05), 0.08)) * h;
+    const cover = (isLow(t) ? LOW[t.shape].cover : Math.max(F.coverHalf(t.shape, 0.05), 0.08)) * h;
     const x = treeX(t) + side * (cover + sc * (0.15 + k.front + row * 1.3));
     const half = (W / (2 * look.z)) * 0.8;
     return clamp(x, Math.max(look.tx - half, W * 0.04), Math.min(look.tx + half, W * 0.96));
@@ -1200,7 +1456,7 @@
     const z = clamp((lensGeom().ry * 1.75) / h, 1.5, 3.4);
     look.z = z;
     look.tx = treeX(t);
-    look.ty = treeBase(t) - h * (t.shape === 'bush' ? 0.45 : 0.42);
+    look.ty = treeBase(t) - h * (isLow(t) ? 0.45 : 0.42);
     clampLook();
   }
 
@@ -1326,7 +1582,7 @@
 
   function leavesFrom(t) {
     const h = treeH(t);
-    const n = t.shape === 'bush' ? 4 : 7;
+    const n = t.shape === 'stump' ? 0 : t.shape === 'bush' ? 4 : 7;
     const color = t.shape === 'blossom' ? F.shade(t.color, 0.5) : t.color;
     for (let i = 0; i < n; i++) {
       particles.push({
@@ -1396,6 +1652,11 @@
       } else if (p.type === 'heart') {
         p.y -= p.vy * dt;
         p.x += Math.sin(p.ph * 2) * 10 * dt;
+      } else if (p.type === 'spore') {
+        p.vx *= 0.97;
+        p.vy *= 0.97;
+        p.x += (p.vx + Math.sin(p.ph * 2) * 6) * dt;
+        p.y += p.vy * dt;
       } else if (p.type === 'fly') {
         p.x += p.vx * dt;
         p.y += p.vy * dt + Math.sin(p.ph * 0.25) * 30 * dt;
@@ -1448,6 +1709,12 @@
       } else if (p.type === 'heart') {
         ctx.globalAlpha = Math.min(1, p.life / (p.max * 0.5));
         F.heart(ctx, p.x, p.y, p.r, '#ff5d8f');
+      } else if (p.type === 'spore') {
+        ctx.globalAlpha = Math.min(1, p.life / (p.max * 0.5)) * 0.9;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, TAU);
+        ctx.fill();
       } else if (p.type === 'fly') {
         ctx.globalAlpha = Math.min(1, p.life);
         const w = Math.abs(Math.sin(p.ph)) * 0.8 + 0.2;
@@ -1489,7 +1756,7 @@
     buildSkyThings(rnd);
   }
 
-  /** Hills, grass, flowers and mushrooms, in screen pixels (g already transformed). */
+  /** Hills, grass and flowers, in screen pixels (g already transformed). */
   function drawLand(g) {
     const rnd = F.seededRandom(21);
     const hill = (base, amp, color, seed, treesToo) => {
@@ -1548,7 +1815,7 @@
     g.lineTo(W, H);
     g.closePath();
     g.fill();
-    // Tufts, flowers and mushrooms in the grass.
+    // Tufts and flowers in the grass.
     g.strokeStyle = '#4f9a3a';
     g.lineWidth = 1.5;
     g.lineCap = 'round';
@@ -1579,25 +1846,6 @@
       g.arc(x, y, r * 0.6, 0, TAU);
       g.fill();
     }
-    for (let i = 0; i < Math.max(2, Math.round(W / 220)); i++) {
-      const x = rnd() * W;
-      const y = groundY + H * 0.06 + rnd() * (H - groundY - H * 0.09);
-      const r = H * 0.014;
-      g.fillStyle = '#f5ebe0';
-      g.fillRect(x - r * 0.35, y - r * 0.9, r * 0.7, r * 0.9);
-      g.fillStyle = '#e63946';
-      g.beginPath();
-      g.arc(x, y - r * 0.8, r, Math.PI, TAU);
-      g.closePath();
-      g.fill();
-      g.fillStyle = '#fff';
-      for (const [dx, dy] of [[-0.45, -1.15], [0.2, -1.4], [0.55, -1.0]]) {
-        g.beginPath();
-        g.arc(x + dx * r, y + dy * r, r * 0.16, 0, TAU);
-        g.fill();
-      }
-    }
-
   }
 
   function buildSkyThings(rnd) {
@@ -1714,9 +1962,9 @@
     if (a.st === 'peek') {
       const t = treeById(a.tree);
       if (t) {
-        if (t.shape === 'bush') {
+        if (isLow(t)) {
           ctx.beginPath();
-          ctx.rect(-W, -H, W * 3, treeBase(t) - treeH(t) * 0.45 + H);
+          ctx.rect(-W, -H, W * 3, treeBase(t) - treeH(t) * LOW[t.shape].clip + H);
           ctx.clip();
         } else {
           clipHalf(clipEdge(t, a.side), a.side);
@@ -1842,7 +2090,18 @@
     setView(ctx);
     // Ground animals live just behind the trees, so they can hide.
     for (const a of animals) if (!kindOf(a).flies) drawGroundAnimal(a);
-    for (const t of trees) drawTree(t);
+    // Trees and mushrooms in the grass, back to front.
+    const things = trees.map((t) => ({ y: treeBase(t), t }));
+    for (const m of mushrooms) if (m.host == null) things.push({ y: groundMY(m), m });
+    things.sort((a, b) => a.y - b.y);
+    for (const it of things) {
+      if (it.m) {
+        paintMushroom(it.m, 0);
+        continue;
+      }
+      drawTree(it.t);
+      for (const m of mushrooms) if (m.host === it.t.id) paintMushroom(m, 0);
+    }
     for (const a of animals) if (kindOf(a).flies) drawBird(a);
     drawParticles();
     const [r, g, b, al] = sky.tint;
@@ -1870,6 +2129,12 @@
         ctx.fillStyle = gr;
         ctx.fillRect(f.x - 9, f.y - 9, 18, 18);
       }
+    }
+    // Glowing mushrooms light up at night.
+    if (glowAlpha > 0) {
+      ctx.globalAlpha = glowAlpha;
+      for (const m of mushrooms) if (m.kind === 'glowing') paintMushroom(m, glowAlpha);
+      ctx.globalAlpha = 1;
     }
     drawZs();
 
@@ -1906,6 +2171,7 @@
     nightVisitors();
     updateShootingStars(dt);
     for (const a of animals) updateAnimal(a, dt);
+    updateMushrooms(dt);
     animals = animals.filter((a) => !a.gone && !(a.leaving && a.st === 'out'));
     updateParticles(dt);
     if ((clockSaveT -= dt) <= 0) {
@@ -1966,7 +2232,7 @@
       if (a.st === 'peek') {
         const t = treeById(a.tree);
         if (a.p < 0.3 || !t) continue;
-        if (t.shape !== 'bush' && (px - clipEdge(t, a.side)) * a.side < 0) continue;
+        if (!isLow(t) && (px - clipEdge(t, a.side)) * a.side < 0) continue;
       }
       return a;
     }
@@ -2010,6 +2276,7 @@
   function rustle(t) {
     t.rustle = 1;
     Sound.rustle();
+    for (const m of mushrooms) if (m.host === t.id && !m.leaving) m.boing = 0.7;
     leavesFrom(t);
     for (const a of animals) {
       if (a.leaving) continue;
@@ -2084,8 +2351,9 @@
     }
     const w = toWorld(x, y);
     const a = hitAnimal(w.x, w.y);
-    const tree = a ? null : hitTree(w.x, w.y);
-    press = { id: ev.pointerId, x, y, wx: w.x, wy: w.y, animal: a, tree, dragging: false };
+    const mush = a ? null : hitMushroom(w.x, w.y);
+    const tree = a || mush ? null : hitTree(w.x, w.y);
+    press = { id: ev.pointerId, x, y, wx: w.x, wy: w.y, animal: a, mush, tree, dragging: false };
   });
 
   canvas.addEventListener('pointermove', (ev) => {
@@ -2168,6 +2436,7 @@
       return;
     }
     if (p.animal) hello(p.animal);
+    else if (p.mush) boing(p.mush);
     else if (p.tree) rustle(p.tree);
     else {
       butterfly(p.wx, p.wy);
@@ -2198,8 +2467,7 @@
     const c = cv.getContext('2d');
     c.setTransform(DPR, 0, 0, DPR, 0, 0);
     c.clearRect(0, 0, w, h);
-    const bush = look.shape === 'bush';
-    const th = h * 0.9 * (fill || 1) * (bush ? 0.55 : 1);
+    const th = h * 0.9 * (fill || 1) * (look.shape === 'bush' ? 0.55 : look.shape === 'stump' ? 0.5 : 1);
     c.save();
     c.translate(w / 2, h * 0.95);
     c.rotate(look.sway || 0);
@@ -2221,12 +2489,62 @@
     F.drawAnimal(c, look, x, h * 0.95, s, Object.assign({ facing: 1, t: 0 }, pose));
   }
 
+  /** A mushroom in a little picture: on the ground, on a tree trunk or on a stump. */
+  function miniMushroom(cv, look, fill, where, squash) {
+    const { w, h } = sizeMini(cv);
+    if (w < 2) return;
+    const c = cv.getContext('2d');
+    c.setTransform(DPR, 0, 0, DPR, 0, 0);
+    c.clearRect(0, 0, w, h);
+    if (look.kind === 'shelf' && where === 'ground') where = 'tree';
+    const f = fill || 1;
+    const opts = { side: 1, squash: squash || 0 };
+    if (where === 'stump') {
+      const th = h * 0.62;
+      c.save();
+      c.translate(w / 2, h * 0.95);
+      c.scale(th, th);
+      F.drawTreeUnits(c, { shape: 'stump', color: '#52b788', seed: 3 });
+      c.restore();
+      if (look.kind === 'shelf') F.drawMushroom(c, look, w / 2 + 0.42 * th, h * 0.95 - 0.45 * th, th * 0.2 * f, opts);
+      else F.drawMushroom(c, look, w / 2, h * 0.95 + F.STUMP_TOP.y * th + th * 0.02, th * (look.kind === 'tall' ? 0.14 : 0.22) * f, opts);
+    } else if (where === 'tree') {
+      const tw = w * 0.16;
+      c.fillStyle = '#8b5e3c';
+      c.strokeStyle = 'rgba(40,30,20,0.28)';
+      c.beginPath();
+      c.moveTo(w * 0.35 - tw / 2, h * 0.95);
+      c.lineTo(w * 0.35 - tw * 0.4, h * 0.2);
+      c.lineTo(w * 0.35 + tw * 0.4, h * 0.2);
+      c.lineTo(w * 0.35 + tw / 2, h * 0.95);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.fillStyle = '#52b788';
+      c.beginPath();
+      c.arc(w * 0.35, h * 0.08, w * 0.3, 0, TAU);
+      c.fill();
+      if (look.kind === 'shelf') F.drawMushroom(c, look, w * 0.35 + tw * 0.42, h * 0.62, h * 0.17 * f, opts);
+      else F.drawMushroom(c, look, w * 0.35 + tw * 0.5 + h * 0.15 * f, h * 0.95, h * (look.kind === 'tall' ? 0.13 : 0.2) * f, opts);
+    } else {
+      c.fillStyle = '#8fd17a';
+      c.beginPath();
+      c.ellipse(w / 2, h * 0.93, w * 0.42, h * 0.07, 0, 0, TAU);
+      c.fill();
+      F.drawMushroom(c, look, w / 2, h * 0.93, h * (look.kind === 'tall' ? 0.24 : 0.36) * f, opts);
+    }
+  }
+
   let previewBlink = 0;
   function drawPreview() {
     if (!state.panelOpen) return;
     if (state.mode === 'trees') {
       const sz = sizeOf(TREE_SIZES, state.tree.size);
       miniTree(previewCanvas, Object.assign({ sway: Math.sin(clock * 0.8) * 0.02 }, state.tree), sz.value / 0.55);
+    } else if (state.mode === 'mushrooms') {
+      const mu = state.mushroom;
+      const k = (clock % 3) / 3;
+      miniMushroom(previewCanvas, mu, sizeOf(MUSH_SIZES, mu.size).value / 0.04, mu.where, Math.max(0, 1 - k * 3) * Math.sin(k * 12 * Math.PI) * 0.6);
     } else {
       previewBlink = (clock % 4) > 3.85;
       const sz = sizeOf(ANIMAL_SIZES, state.animal.size);
@@ -2327,7 +2645,22 @@
     nat.style.setProperty('--c', F.ANIMALS[an.kind].main);
     nat.style.setProperty('--c2', F.ANIMALS[an.kind].light);
 
-    if (state.mode === 'trees') {
+    const mu = state.mushroom;
+    markSelected($('mushKinds'), mu.kind);
+    markSelected($('mushColors'), mu.color);
+    markSelected($('mushSizes'), mu.size);
+    markSelected($('mushWhere'), mu.where);
+    const mnat = $('mushColors').querySelector('.natural');
+    mnat.style.setProperty('--c', F.MUSHROOMS[mu.kind].main);
+    mnat.style.setProperty('--c2', '#f6ecdc');
+
+    if (state.mode === 'mushrooms') {
+      for (const b of $('mushKinds').children) miniMushroom(b.querySelector('canvas'), Object.assign({}, mu, { kind: b.dataset.value }), 1, 'ground');
+      for (const b of $('mushSizes').children) {
+        miniMushroom(b.querySelector('canvas'), mu, sizeOf(MUSH_SIZES, b.dataset.value).value / 0.04, 'ground');
+      }
+      for (const b of $('mushWhere').children) miniMushroom(b.querySelector('canvas'), mu, 0.85, b.dataset.value);
+    } else if (state.mode === 'trees') {
       for (const b of $('shapes').children) miniTree(b.querySelector('canvas'), Object.assign({}, tr, { shape: b.dataset.value }));
       for (const b of $('treeSizes').children) {
         miniTree(b.querySelector('canvas'), tr, sizeOf(TREE_SIZES, b.dataset.value).value / 0.55);
@@ -2344,21 +2677,23 @@
   let lastCount = -1;
   let lastMode = '';
   function updateCounts() {
-    const isTrees = state.mode === 'trees';
-    const n = isTrees ? liveTrees().length : animals.filter((a) => !a.leaving && !a.visitor).length;
-    const max = isTrees ? MAX_TREES : MAX_ANIMALS;
-    const label = isTrees
-      ? state.tree.shape === 'bush'
-        ? 'bush'
-        : 'tree'
-      : F.ANIMALS[state.animal.kind].label.toLowerCase();
+    const mode = state.mode;
+    const n =
+      mode === 'trees' ? liveTrees().length
+        : mode === 'mushrooms' ? liveMushrooms().length
+          : animals.filter((a) => !a.leaving && !a.visitor).length;
+    const max = mode === 'trees' ? MAX_TREES : mode === 'mushrooms' ? MAX_MUSHROOMS : MAX_ANIMALS;
+    const label =
+      mode === 'trees' ? (isLow(state.tree) ? state.tree.shape : 'tree')
+        : mode === 'mushrooms' ? 'mushroom'
+          : F.ANIMALS[state.animal.kind].label.toLowerCase();
     $('add').textContent = '＋ Add ' + label;
     $('add').setAttribute('aria-label', 'Add a ' + label);
     $('add').disabled = n >= max;
     $('remove').disabled = n === 0;
     const badge = $('count');
     badge.textContent = n;
-    badge.setAttribute('aria-label', isTrees ? n + ' trees' : n + ' animals');
+    badge.setAttribute('aria-label', n + ' ' + mode);
     if (lastCount !== -1 && n !== lastCount && lastMode === state.mode) bump(badge);
     lastCount = n;
     lastMode = state.mode;
@@ -2480,6 +2815,15 @@
       'kind'
     );
     swatches($('animalColors'), ANIMAL_COLORS, 'animal');
+    lookButtons(
+      $('mushKinds'),
+      Object.entries(F.MUSHROOMS).map(([id, k]) => ({ id, label: k.label })),
+      'mushroom',
+      'kind'
+    );
+    swatches($('mushColors'), MUSH_COLORS, 'mushroom');
+    lookButtons($('mushSizes'), MUSH_SIZES, 'mushroom', 'size');
+    lookButtons($('mushWhere'), MUSH_WHERE, 'mushroom', 'where');
     lookButtons($('animalSizes'), ANIMAL_SIZES, 'animal', 'size');
     iconButtons($('times'), TIMES, 'timeMode');
     iconButtons($('speeds'), SPEEDS, 'speed');
@@ -2495,11 +2839,13 @@
     $('add').addEventListener('click', (ev) => {
       bump(ev.currentTarget);
       if (state.mode === 'trees') addTree();
+      else if (state.mode === 'mushrooms') addMushroom();
       else addAnimal();
     });
     $('remove').addEventListener('click', (ev) => {
       bump(ev.currentTarget);
       if (state.mode === 'trees') removeTree();
+      else if (state.mode === 'mushrooms') removeMushroom();
       else removeAnimal();
     });
     document.addEventListener('touchstart', () => {}, { passive: true }); // :active on iPhone
@@ -2534,7 +2880,21 @@
     resize();
     const treeLooks = Array.isArray(saved.trees) ? saved.trees : STARTER_TREES;
     trees = treeLooks.slice(0, MAX_TREES).map(makeTree);
+    const hostIds = trees.map((t) => t.id);
     sortTrees();
+    if (Array.isArray(saved.mushrooms)) {
+      for (const l of saved.mushrooms.slice(0, MAX_MUSHROOMS)) {
+        if (!F.MUSHROOMS[l.kind]) continue;
+        const m = makeMushroom(l);
+        Object.assign(m, { gx: l.gx, gy: l.gy, u: l.u, side: l.side || 1, dx: l.dx || 0, dy: l.dy || 0, top: !!l.top });
+        if (l.host != null) {
+          m.host = hostIds[l.host];
+          if (m.host == null) continue;
+        }
+        mushrooms.push(m);
+      }
+    }
+    if (!saved.mush) giftMushrooms();
     let animalLooks = Array.isArray(saved.animals) ? saved.animals : STARTER_ANIMALS;
     // Forests saved before the bears arrived get a bear family once.
     if (Array.isArray(saved.animals) && !saved.bears && !animalLooks.some((l) => l.kind === 'bear')) {
