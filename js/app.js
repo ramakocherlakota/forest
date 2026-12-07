@@ -178,7 +178,7 @@
       o.stop(t0 + dur + 0.05);
     }
     let noiseBuf = null;
-    function hush(dur, vol, freq) {
+    function hush(dur, vol, freq, start) {
       // Soft filtered noise, like leaves.
       const a = audio();
       if (!a) return;
@@ -194,7 +194,7 @@
       f.frequency.value = freq;
       f.Q.value = 0.8;
       const g = a.createGain();
-      const t0 = a.currentTime;
+      const t0 = a.currentTime + (start || 0);
       g.gain.setValueAtTime(0.0001, t0);
       g.gain.exponentialRampToValueAtTime(vol, t0 + dur * 0.3);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
@@ -213,6 +213,46 @@
         const f = NOTES[kind] || 523;
         tone(f, 0, 0.2, 0.06);
         tone(f * 1.25, 0.12, 0.28, 0.05);
+      },
+      // Up close (through the binoculars) each animal has its own little voice.
+      voice(kind) {
+        const V = {
+          fox() {
+            tone(760, 0, 0.14, 0.05, { type: 'triangle', to: 1050 });
+            tone(800, 0.2, 0.16, 0.045, { type: 'triangle', to: 1100 });
+          },
+          bunny() {
+            for (let i = 0; i < 3; i++) hush(0.07, 0.04, 5200, i * 0.11);
+            tone(1400, 0.38, 0.1, 0.025, { to: 1700 });
+          },
+          deer() {
+            tone(640, 0, 0.42, 0.045, { type: 'triangle', to: 540, attack: 0.05 });
+            tone(660, 0.05, 0.3, 0.015, { to: 600 });
+          },
+          squirrel() {
+            for (let i = 0; i < 6; i++) tone(1900 + (i % 2) * 350, i * 0.065, 0.05, 0.025);
+          },
+          hedgehog() {
+            for (let i = 0; i < 4; i++) hush(0.09, 0.05, 900 + i * 120, i * 0.12);
+          },
+          raccoon() {
+            for (let i = 0; i < 7; i++) tone(i % 2 ? 1050 : 900, i * 0.05, 0.05, 0.03, { type: 'triangle' });
+          },
+          bear() {
+            tone(150, 0, 0.6, 0.07, { type: 'triangle', to: 120, attack: 0.08 });
+            tone(225, 0.05, 0.5, 0.03, { type: 'triangle', to: 180, attack: 0.08 });
+          },
+          bird() {
+            [2350, 2650, 2350, 3000].forEach((f, i) => tone(f, i * 0.12, 0.09, 0.025, { to: f * 1.25 }));
+          },
+          owl() {
+            api.hoot(true);
+          },
+          bat() {
+            for (let i = 0; i < 3; i++) tone(3100, i * 0.09, 0.05, 0.016, { to: 3700 });
+          },
+        };
+        (V[kind] || V.fox)();
       },
       chirp(force) {
         if (!force && !ambientOk()) return;
@@ -1937,7 +1977,16 @@
 
   function hello(a) {
     a.hop = 1;
-    Sound.hello(a.kind);
+    if (look.mode === 'on') {
+      // Up close: it answers in its own voice, mouth and all.
+      Sound.voice(a.kind);
+      if (a.watchTree != null) {
+        a.act = { type: 'say', t0: a.t, dur: a.kind === 'owl' ? 1.1 : 0.6 };
+        a.hop = 0;
+      }
+    } else {
+      Sound.hello(a.kind);
+    }
     const k = kindOf(a);
     hearts(a.x, a.y - k.top * animalScale(a));
     if (a.st === 'peek') a.timer = Math.max(a.timer, 1.5);

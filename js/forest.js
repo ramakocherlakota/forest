@@ -872,11 +872,13 @@
         const tx = front ? nx : nx - 0.04;
         const ty = ny + 0.05 - lick * 0.035;
         ell(ctx, tx, ty, 0.03 * (0.4 + lick * 0.6) + 0.008, 0.022, front ? 0 : -0.5, '#ff7d9c', 'rgba(150,40,70,0.4)');
-      } else if (act.type === 'yawn') {
+      } else if (act.type === 'yawn' || act.type === 'say') {
+        // Talking opens and closes the mouth a few times; a yawn opens it once.
+        const e2 = act.type === 'say' ? Math.abs(Math.sin(act.k * Math.PI * 3)) * 0.75 : e;
         const mx = front ? nx : nx - 0.07;
         const my = ny + 0.055;
-        ell(ctx, mx, my, 0.05 * e + 0.005, 0.05 * e + 0.004, 0, '#5a2a35');
-        ell(ctx, mx, my + 0.025 * e, 0.03 * e, 0.018 * e, 0, '#ff8fab');
+        ell(ctx, mx, my, 0.05 * e2 + 0.005, 0.05 * e2 + 0.004, 0, '#5a2a35');
+        ell(ctx, mx, my + 0.025 * e2, 0.03 * e2, 0.018 * e2, 0, '#ff8fab');
       }
     });
   }
