@@ -69,6 +69,17 @@
     { id: 'night', icon: '🌙', label: 'Night' },
   ];
 
+  const SEASONS = [
+    { id: 'cycle', icon: '🔄', label: 'All the seasons' },
+    { id: 'spring', icon: '🌷', label: 'Spring' },
+    { id: 'summer', icon: '🌻', label: 'Summer' },
+    { id: 'fall', icon: '🍂', label: 'Fall' },
+    { id: 'winter', icon: '❄️', label: 'Winter' },
+  ];
+  // Where the year stops for each season (0 spring, 1 summer, 2 fall, 3 winter).
+  const FIXED_SEASON = { spring: 0, summer: 1, fall: 2, winter: 3 };
+  const FALL_COLORS = ['#e76f51', '#f4a261', '#ffb703', '#d62828', '#e9c46a', '#f77f00'];
+
   const MAX_TREES = 12;
   const MAX_ANIMALS = 16;
   const MAX_MUSHROOMS = 24;
@@ -148,6 +159,8 @@
             animal: state.animal,
             speed: state.speed,
             timeMode: state.timeMode,
+            season: state.season,
+            yr: state.yr,
             tod: state.tod,
             panelOpen: state.panelOpen,
             panelSize: state.panelSize,
@@ -184,6 +197,8 @@
     mushroom: Object.assign({ kind: 'toadstool', color: 'natural', size: 'medium', where: 'ground' }, saved.mushroom),
     speed: saved.speed || (reduceMotion ? 'slow' : 'medium'),
     timeMode: TIMES.some((t) => t.id === saved.timeMode) ? saved.timeMode : 'cycle',
+    season: SEASONS.some((t) => t.id === saved.season) ? saved.season : 'cycle',
+    yr: typeof saved.yr === 'number' ? ((saved.yr % 4) + 4) % 4 : 1,
     tod: typeof saved.tod === 'number' ? saved.tod % 1 : 0.2,
     panelOpen: typeof saved.panelOpen === 'boolean' ? saved.panelOpen : true,
     panelSize: Object.assign({ bottom: null, side: null }, saved.panelSize),
@@ -559,6 +574,71 @@
     if (d < 0) d += 1;
     if (d > 0.995) d = 0;
     if (d > 0) state.tod = (state.tod + Math.min(d, dt * 0.07)) % 1;
+  }
+
+  // ---------- seasons ----------
+
+  // How much of each season it is right now: [spring, summer, fall, winter], adding up to 1.
+  let SW = [0, 1, 0, 0];
+
+  function advanceSeason(dt) {
+    if (state.season === 'cycle') {
+      // A season for each day and night.
+      state.yr = (state.yr + (dt * speedValue()) / DAY_LENGTH) % 4;
+    } else {
+      let d = FIXED_SEASON[state.season] - state.yr;
+      if (d > 2) d -= 4;
+      if (d < -2) d += 4;
+      const step = Math.sign(d) * Math.min(Math.abs(d), dt * 0.5);
+      state.yr = (((state.yr + step) % 4) + 4) % 4;
+    }
+    // Going round the year, each season stays a while and then changes gently.
+    let e = state.yr;
+    if (state.season === 'cycle') {
+      const i = Math.floor(e);
+      e = i + ease(clamp((e - i - 0.7) / 0.3, 0, 1));
+    }
+    const i = Math.floor(e) % 4;
+    const f = e - Math.floor(e);
+    SW = [0, 0, 0, 0];
+    SW[i] += 1 - f;
+    SW[(i + 1) % 4] += f;
+  }
+
+  function mixColors(list, weights) {
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    list.forEach((c, i) => {
+      const w = weights[i];
+      if (!w) return;
+      const [cr, cg, cb] = hexRgb(c);
+      r += cr * w;
+      g += cg * w;
+      b += cb * w;
+    });
+    return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`;
+  }
+  function hexRgb(hex) {
+    const m = /^rgb\((\d+),(\d+),(\d+)\)$/.exec(hex);
+    if (m) return [+m[1], +m[2], +m[3]];
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const lighten = (hex, k) => mixColors([hex, '#ffffff'], [1 - k, k]);
+  const darken = (hex, k) => mixColors([hex, '#000000'], [1 - k, k]);
+
+  /** A tree dressed for the season: leaf color, snow and spring flowers. */
+  function seasonTree(t) {
+    const c = t.color;
+    let color = c;
+    if (t.shape === 'pine') {
+      color = mixColors([lighten(c, 0.08), c, c, darken(c, 0.15)], SW);
+    } else if (t.shape !== 'stump') {
+      const fall = FALL_COLORS[(t.seed >>> 3) % FALL_COLORS.length];
+      color = mixColors([lighten(c, 0.22), c, mixColors([c, fall], [0.15, 0.85]), mixColors([c, '#e3edf2'], [0.3, 0.7])], SW);
+    }
+    return Object.assign({}, t, { color, snow: SW[3], bloom: SW[0] });
   }
 
   // ---------- trees ----------
@@ -1583,7 +1663,8 @@
   function leavesFrom(t) {
     const h = treeH(t);
     const n = t.shape === 'stump' ? 0 : t.shape === 'bush' ? 4 : 7;
-    const color = t.shape === 'blossom' ? F.shade(t.color, 0.5) : t.color;
+    const sc = seasonTree(t).color;
+    const color = t.shape === 'blossom' && SW[2] < 0.5 ? F.shade(t.color, 0.5) : sc;
     for (let i = 0; i < n; i++) {
       particles.push({
         type: 'leaf',
@@ -1734,6 +1815,65 @@
     ctx.globalAlpha = 1;
   }
 
+  // ---------- weather: snowflakes, spring petals, falling leaves, summer butterflies ----------
+
+  const weather = [];
+  function updateWeather(dt) {
+    const sp = speedValue();
+    const want = (rate) => Math.random() < rate * dt;
+    if (SW[3] > 0.05 && weather.length < 160 && want(45 * SW[3] * SW[3] * (W / 900 + 0.4))) {
+      weather.push({ type: 'snow', x: rand(-20, W + 20), y: -8, vx: rand(-8, 8), vy: rand(22, 48), r: rand(1.5, 3.6), ph: Math.random() * TAU });
+    }
+    if (SW[0] > 0.2 && want(1.2 * SW[0])) {
+      weather.push({ type: 'petal', x: rand(0, W), y: -8, vx: rand(8, 22), vy: rand(16, 28), r: rand(3, 4.5), ph: Math.random() * TAU, color: pick(['#ffc8dd', '#ffffff', '#ffafcc']) });
+    }
+    if (SW[2] > 0.2 && want(1.6 * SW[2])) {
+      weather.push({ type: 'leaf', x: rand(0, W), y: -8, vx: rand(-12, 12), vy: rand(22, 36), r: rand(4, 6), ph: Math.random() * TAU, color: pick(FALL_COLORS) });
+    }
+    if (SW[1] > 0.5 && sky.dark < 0.3 && want(0.08 * SW[1]) && particles.filter((p) => p.type === 'fly').length < 3) {
+      butterfly(rand(0.1, 0.9) * W, groundY - rand(0.05, 0.3) * H);
+    }
+    for (const w of weather) {
+      w.ph += dt * (w.type === 'snow' ? 1.5 : 2.5);
+      w.x += (w.vx + Math.sin(w.ph) * (w.type === 'snow' ? 10 : 24)) * dt * sp;
+      w.y += w.vy * dt * sp;
+    }
+    for (let i = weather.length - 1; i >= 0; i--) if (weather[i].y > H + 10) weather.splice(i, 1);
+  }
+
+  function drawWeather() {
+    if (!weather.length) return;
+    const dim = 1 - sky.dark * 0.35;
+    for (const w of weather) {
+      if (w.type === 'snow') {
+        ctx.globalAlpha = 0.9 * dim;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(w.x, w.y, w.r, 0, TAU);
+        ctx.fill();
+      } else {
+        ctx.globalAlpha = 0.95 * dim;
+        ctx.save();
+        ctx.translate(w.x, w.y);
+        ctx.rotate(Math.sin(w.ph) * 1.2);
+        ctx.fillStyle = w.color;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, w.r, w.r * (w.type === 'leaf' ? 0.55 : 0.7), 0, 0, TAU);
+        ctx.fill();
+        if (w.type === 'leaf') {
+          ctx.strokeStyle = 'rgba(90,50,20,0.4)';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.moveTo(-w.r, 0);
+          ctx.lineTo(w.r, 0);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
   // ---------- scenery ----------
 
   function buildScene() {
@@ -1749,6 +1889,7 @@
     const lg = landLayer.getContext('2d');
     lg.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawLand(lg);
+    landSeasonKey = SW.map((w) => w.toFixed(2)).join();
     buildMask();
     if (look.mode === 'on' && treeById(look.tree)) aimAt(treeById(look.tree));
 
@@ -1796,13 +1937,13 @@
         }
       }
     };
-    hill(groundY - H * 0.12, H * 0.09, '#b9dcb0', 3, true);
-    hill(groundY - H * 0.04, H * 0.07, '#97c98c', 5, true);
+    hill(groundY - H * 0.12, H * 0.09, mixColors(['#c4e6b4', '#b9dcb0', '#d8cf9c', '#e6eef3'], SW), 3, true);
+    hill(groundY - H * 0.04, H * 0.07, mixColors(['#a3d68f', '#97c98c', '#c9b67c', '#d8e4eb'], SW), 5, true);
 
-    // Grass.
+    // Grass (or snow).
     const grass = g.createLinearGradient(0, groundY - H * 0.02, 0, H);
-    grass.addColorStop(0, '#8fcf6a');
-    grass.addColorStop(1, '#5ea544');
+    grass.addColorStop(0, mixColors(['#9bdc74', '#8fcf6a', '#c2b25e', '#f2f7fa'], SW));
+    grass.addColorStop(1, mixColors(['#66b049', '#5ea544', '#9a8a3e', '#d6e2ea'], SW));
     g.fillStyle = grass;
     g.beginPath();
     g.moveTo(0, H);
@@ -1816,7 +1957,7 @@
     g.closePath();
     g.fill();
     // Tufts and flowers in the grass.
-    g.strokeStyle = '#4f9a3a';
+    g.strokeStyle = mixColors(['#55a83e', '#4f9a3a', '#8a7a30', '#c3d3dc'], SW);
     g.lineWidth = 1.5;
     g.lineCap = 'round';
     for (let i = 0; i < Math.round(W / 9); i++) {
@@ -1830,6 +1971,9 @@
       g.stroke();
     }
     const flowerColors = ['#ffffff', '#ffd166', '#ff8fab', '#cdb4db'];
+    // Lots of flowers in spring, some in summer, hardly any in fall, none under the snow.
+    const flowerAlpha = SW[0] + SW[1] * 0.8 + SW[2] * 0.15;
+    g.globalAlpha = flowerAlpha;
     for (let i = 0; i < Math.round(W / 30); i++) {
       const x = rnd() * W;
       const y = groundY + H * 0.02 + rnd() * (H - groundY - H * 0.03);
@@ -1846,6 +1990,75 @@
       g.arc(x, y, r * 0.6, 0, TAU);
       g.fill();
     }
+    const r3 = F.seededRandom(97);
+    // Spring: tulips and extra little flowers.
+    if (SW[0] > 0.01) {
+      g.globalAlpha = SW[0];
+      for (let i = 0; i < Math.round(W / 40); i++) {
+        const x = r3() * W;
+        const y = groundY + H * 0.03 + r3() * (H - groundY - H * 0.04);
+        const r = 3 + r3() * 2.5;
+        const col = ['#ff5d8f', '#ffca3a', '#b388eb', '#ff924c'][Math.floor(r3() * 4)];
+        g.strokeStyle = '#4f9a3a';
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x, y - r * 2.2);
+        g.stroke();
+        g.fillStyle = col;
+        g.beginPath();
+        g.moveTo(x - r, y - r * 3.2);
+        g.lineTo(x - r * 0.5, y - r * 2.6);
+        g.lineTo(x, y - r * 3.3);
+        g.lineTo(x + r * 0.5, y - r * 2.6);
+        g.lineTo(x + r, y - r * 3.2);
+        g.quadraticCurveTo(x + r, y - r * 1.8, x, y - r * 1.9);
+        g.quadraticCurveTo(x - r, y - r * 1.8, x - r, y - r * 3.2);
+        g.fill();
+      }
+    }
+    // Fall: leaves on the ground.
+    if (SW[2] > 0.01) {
+      g.globalAlpha = SW[2];
+      for (let i = 0; i < Math.round(W / 14); i++) {
+        const x = r3() * W;
+        const y = groundY + r3() * (H - groundY);
+        g.fillStyle = FALL_COLORS[Math.floor(r3() * FALL_COLORS.length)];
+        g.beginPath();
+        g.ellipse(x, y, 3 + r3() * 2.5, 1.8 + r3() * 1.2, r3() * TAU, 0, TAU);
+        g.fill();
+      }
+    }
+    // Winter: soft snowdrifts and sparkles.
+    if (SW[3] > 0.01) {
+      g.globalAlpha = SW[3];
+      for (let i = 0; i < Math.round(W / 60); i++) {
+        const x = r3() * W;
+        const y = groundY + H * 0.02 + r3() * (H - groundY - H * 0.04);
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.ellipse(x, y, 14 + r3() * 18, 3 + r3() * 3, 0, Math.PI, TAU);
+        g.fill();
+      }
+      g.fillStyle = '#ffffff';
+      for (let i = 0; i < Math.round(W / 8); i++) {
+        g.fillRect(r3() * W, groundY + r3() * (H - groundY), 1.5, 1.5);
+      }
+    }
+    g.globalAlpha = 1;
+  }
+
+  /** Redraw the ground (when the season changes). */
+  let landSeasonKey = '';
+  function refreshLand() {
+    const key = SW.map((w) => w.toFixed(2)).join();
+    if (key === landSeasonKey || !landLayer.width) return;
+    landSeasonKey = key;
+    const lg = landLayer.getContext('2d');
+    lg.setTransform(1, 0, 0, 1, 0, 0);
+    lg.clearRect(0, 0, landLayer.width, landLayer.height);
+    lg.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawLand(lg);
   }
 
   function buildSkyThings(rnd) {
@@ -1889,7 +2102,7 @@
     ctx.translate(treeX(t), treeBase(t));
     ctx.rotate(treeSway(t));
     ctx.scale(h, h);
-    F.drawTreeUnits(ctx, t);
+    F.drawTreeUnits(ctx, seasonTree(t));
     ctx.restore();
   }
 
@@ -2120,9 +2333,10 @@
 
     // Fireflies and sleepy z's glow on top.
     const glowAlpha = clamp((sky.dark - 0.5) / 0.4, 0, 1);
-    if (glowAlpha > 0) {
+    const flyAlpha = glowAlpha * (1 - SW[3]); // fireflies stay home in winter
+    if (flyAlpha > 0) {
       for (const f of fireflies) {
-        const on = (0.5 + Math.sin(f.ph * 2.2) * 0.5) * glowAlpha;
+        const on = (0.5 + Math.sin(f.ph * 2.2) * 0.5) * flyAlpha;
         const gr = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, 9);
         gr.addColorStop(0, `rgba(255,250,150,${(0.9 * on).toFixed(3)})`);
         gr.addColorStop(1, 'rgba(255,250,150,0)');
@@ -2136,6 +2350,10 @@
       for (const m of mushrooms) if (m.kind === 'glowing') paintMushroom(m, glowAlpha);
       ctx.globalAlpha = 1;
     }
+    // Snow, petals and leaves drift down over everything (in screen space).
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawWeather();
+    setView(ctx);
     drawZs();
 
     // Looking through the binoculars.
@@ -2166,6 +2384,9 @@
     }
     trees = trees.filter((t) => !(t.leaving && t.grow <= 0));
     advanceClock(dt);
+    advanceSeason(dt);
+    refreshLand();
+    updateWeather(dt);
     updateLook(dt);
     sky = skyAt(state.tod);
     nightVisitors();
@@ -2627,6 +2848,7 @@
     }
     for (const p of document.querySelectorAll('.page')) p.hidden = p.dataset.page !== state.mode;
     markSelected($('times'), state.timeMode);
+    markSelected($('seasons'), state.season);
     markSelected($('speeds'), state.speed);
     const soundBtn = $('sound');
     soundBtn.textContent = state.sound ? '🔈 Sound on' : '🔇 Sound off';
@@ -2805,6 +3027,7 @@
   // ---------- start ----------
 
   function init() {
+    advanceSeason(0);
     lookButtons($('shapes'), F.TREE_SHAPES, 'tree', 'shape');
     swatches($('leafColors'), LEAF_COLORS, 'tree');
     lookButtons($('treeSizes'), TREE_SIZES, 'tree', 'size');
@@ -2826,6 +3049,7 @@
     lookButtons($('mushWhere'), MUSH_WHERE, 'mushroom', 'where');
     lookButtons($('animalSizes'), ANIMAL_SIZES, 'animal', 'size');
     iconButtons($('times'), TIMES, 'timeMode');
+    iconButtons($('seasons'), SEASONS, 'season');
     iconButtons($('speeds'), SPEEDS, 'speed');
 
     for (const b of document.querySelectorAll('.mode')) {

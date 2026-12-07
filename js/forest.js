@@ -253,7 +253,75 @@
   }
 
   /** Draw a tree with its base at (0, 0), 1 unit tall. */
+  // ----- seasons: snow on the leaves, spring flowers -----
+
+  const SNOW = '#f7fbff';
+  const SNOW_LINE = 'rgba(120,150,180,0.4)';
+
+  function topOfBlobs(list, x) {
+    let best = Infinity;
+    for (const [cx, cy, r] of list) {
+      const dx = x - cx;
+      if (Math.abs(dx) < r) best = Math.min(best, cy - Math.sqrt(r * r - dx * dx));
+    }
+    return best;
+  }
+
+  /** A soft layer of snow along the top of a bumpy canopy. */
+  function snowOnBlobs(ctx, list, amt) {
+    if (amt <= 0.01) return;
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    for (const [cx, , r] of list) {
+      x0 = Math.min(x0, cx - r);
+      x1 = Math.max(x1, cx + r);
+    }
+    const n = 48;
+    const pts = [];
+    for (let i = 0; i <= n; i++) {
+      const x = x0 + ((x1 - x0) * i) / n;
+      const y = topOfBlobs(list, x);
+      if (isFinite(y)) pts.push([x, y]);
+    }
+    if (pts.length < 3) return;
+    ctx.save();
+    ctx.globalAlpha *= amt;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y - 0.006) : ctx.moveTo(x, y - 0.006)));
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const [x, y] = pts[i];
+      const a = pts[Math.max(0, i - 1)];
+      const b = pts[Math.min(pts.length - 1, i + 1)];
+      const slope = Math.abs((b[1] - a[1]) / (b[0] - a[0] || 1));
+      const depth = 0.065 * (1 + 0.35 * Math.sin(x * 55)) * Math.max(0, 1 - slope * 0.55);
+      ctx.lineTo(x, y + depth);
+    }
+    ctx.closePath();
+    ctx.fillStyle = SNOW;
+    ctx.fill();
+    ctx.strokeStyle = SNOW_LINE;
+    ctx.lineWidth = 0.008;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function bloomOnBlobs(ctx, list, amt, seed, n) {
+    if (amt <= 0.01) return;
+    const rnd = seededRandom(seed + 77);
+    ctx.save();
+    ctx.globalAlpha *= amt;
+    for (let i = 0; i < n; i++) {
+      const [cx, cy, r] = list[Math.floor(rnd() * list.length)];
+      const a = rnd() * TAU;
+      const d = Math.sqrt(rnd()) * r * 0.8;
+      flower(ctx, cx + Math.cos(a) * d, cy + Math.sin(a) * d, 0.024, rnd() < 0.5 ? '#ffffff' : '#ffc8dd', '#ffd166');
+    }
+    ctx.restore();
+  }
+
   function drawTreeUnits(ctx, tree) {
+    const snow = tree.snow || 0;
+    const bloom = tree.bloom || 0;
     const rnd = seededRandom(tree.seed || 1);
     const c = tree.color;
     ctx.lineJoin = 'round';
@@ -309,6 +377,36 @@
           }
           ctx.restore();
         }
+        if (snow > 0.01) {
+          ctx.save();
+          ctx.globalAlpha *= snow;
+          for (const t of PINE_TIERS) {
+            const yb = -t.b;
+            const yt = -t.t;
+            const q = (s) => [
+              2 * (1 - s) * s * t.w * 0.35 + s * s * t.w,
+              (1 - s) * (1 - s) * yt + 2 * (1 - s) * s * (yt + (yb - yt) * 0.55) + s * s * yb,
+            ];
+            const [rx, ry] = q(0.5);
+            ctx.beginPath();
+            ctx.moveTo(0, yt - 0.008);
+            ctx.quadraticCurveTo(t.w * 0.2, yt + (ry - yt) * 0.5, rx + 0.01, ry);
+            const n = 3;
+            for (let i = 0; i < n; i++) {
+              const x0 = rx - (2 * rx * i) / n;
+              const x1 = rx - (2 * rx * (i + 1)) / n;
+              ctx.quadraticCurveTo((x0 + x1) / 2, ry + 0.04, x1, ry - (i % 2 ? 0 : 0.008));
+            }
+            ctx.quadraticCurveTo(-t.w * 0.2, yt + (ry - yt) * 0.5, 0, yt - 0.008);
+            ctx.closePath();
+            ctx.fillStyle = SNOW;
+            ctx.fill();
+            ctx.strokeStyle = SNOW_LINE;
+            ctx.lineWidth = 0.008;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
         break;
       }
 
@@ -332,6 +430,7 @@
         circ(ctx, 0.25 * bx, -0.45, 0.03, c);
         ctx.lineWidth = 0.012;
         roundCanopy(ctx, tree, rnd);
+        if (!blossom) bloomOnBlobs(ctx, ROUND_BLOBS, bloom, tree.seed || 1, 16);
         if (blossom) {
           const petal = shade(c, 0.55);
           for (let i = 0; i < 26; i++) {
@@ -339,7 +438,9 @@
             const d = Math.sqrt(rnd());
             flower(ctx, Math.cos(a) * d * 0.33, -0.68 + Math.sin(a) * d * 0.26, 0.03, petal, '#ffd166');
           }
+          bloomOnBlobs(ctx, ROUND_BLOBS, bloom, tree.seed || 1, 12);
         }
+        snowOnBlobs(ctx, ROUND_BLOBS, snow);
         break;
       }
 
@@ -380,6 +481,8 @@
         leafDots(ctx, rnd, 30, 0, -0.74, 0.26, 0.31, shade(c, 0.3), 0.02);
         leafDots(ctx, rnd, 16, 0.05, -0.7, 0.26, 0.3, shade(c, -0.2), 0.018);
         ctx.restore();
+        bloomOnBlobs(ctx, blobList, bloom, tree.seed || 1, 14);
+        snowOnBlobs(ctx, blobList, snow);
         break;
       }
 
@@ -418,6 +521,28 @@
           ctx.moveTo(-0.12, y);
           ctx.quadraticCurveTo(0, y + 0.04, 0.12, y);
           ctx.stroke();
+        }
+        if (bloom > 0.01) {
+          const r2 = seededRandom((tree.seed || 1) + 77);
+          ctx.globalAlpha *= bloom;
+          for (let i = 0; i < 12; i++) {
+            const y = -0.2 - r2() * 0.7;
+            const half = 0.15 * Math.sin(Math.PI * ((-y - 0.06) / 0.94));
+            flower(ctx, (r2() - 0.5) * 1.6 * half, y, 0.022, r2() < 0.5 ? '#ffffff' : '#ffc8dd', '#ffd166');
+          }
+          ctx.globalAlpha /= bloom;
+        }
+        if (snow > 0.01) {
+          ctx.globalAlpha *= snow;
+          ctx.beginPath();
+          ctx.moveTo(-0.3, -1.1);
+          ctx.lineTo(0.3, -1.1);
+          ctx.lineTo(0.3, -0.74);
+          for (let i = 0; i < 4; i++) ctx.quadraticCurveTo(0.225 - i * 0.15, -0.68 - (i % 2) * 0.05, 0.15 - i * 0.15, -0.73);
+          ctx.closePath();
+          ctx.fillStyle = SNOW;
+          ctx.fill();
+          ctx.globalAlpha /= snow;
         }
         ctx.restore();
         break;
@@ -477,6 +602,21 @@
           ell(ctx, x, y, r * 1.3, r * 0.6, 0, c, TREE_LINE);
           ell(ctx, x - r * 0.3, y - r * 0.2, r * 0.5, r * 0.22, 0, shade(c, 0.3));
         }
+        if (snow > 0.01) {
+          ctx.save();
+          ctx.globalAlpha *= snow;
+          ctx.beginPath();
+          ctx.ellipse(0, T.y - 0.03, T.rx + 0.03, T.ry + 0.04, 0, Math.PI, TAU);
+          ctx.bezierCurveTo(T.rx, T.y + 0.12, T.rx * 0.4, T.y + 0.06, 0, T.y + T.ry + 0.02);
+          ctx.bezierCurveTo(-T.rx * 0.5, T.y + 0.16, -T.rx, T.y + 0.07, -T.rx - 0.03, T.y - 0.03);
+          ctx.closePath();
+          ctx.fillStyle = SNOW;
+          ctx.fill();
+          ctx.strokeStyle = SNOW_LINE;
+          ctx.lineWidth = 0.008;
+          ctx.stroke();
+          ctx.restore();
+        }
         break;
       }
 
@@ -505,6 +645,8 @@
           circ(ctx, x, y, 0.04, '#e63946');
           circ(ctx, x - 0.012, y - 0.012, 0.012, 'rgba(255,255,255,0.7)');
         }
+        bloomOnBlobs(ctx, list, bloom, tree.seed || 1, 10);
+        snowOnBlobs(ctx, list, snow);
         break;
       }
     }
