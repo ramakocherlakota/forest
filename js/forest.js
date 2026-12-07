@@ -446,16 +446,16 @@
   // Metrics in animal units: nose (front), tail end (back), top, head centre.
   // active: when the animal is up and about ('day', 'night' or 'both').
   const ANIMALS = {
-    fox: { label: 'Fox', main: '#e8833a', light: '#fff3e0', front: 0.62, back: -0.86, top: 1.0, head: [0.3, -0.6, 0.19], scale: 1, active: 'both' },
-    bunny: { label: 'Bunny', main: '#c8a98a', light: '#fff8ef', front: 0.37, back: -0.36, top: 1.0, head: [0.18, -0.5, 0.17], scale: 0.8, hops: true, active: 'day' },
-    deer: { label: 'Deer', main: '#b0703a', light: '#fff2df', front: 0.52, back: -0.4, top: 1.1, head: [0.31, -0.92, 0.13], scale: 1.25, active: 'day' },
-    squirrel: { label: 'Squirrel', main: '#c0632b', light: '#fbe3c8', front: 0.29, back: -0.5, top: 0.88, head: [0.12, -0.5, 0.14], scale: 0.75, hops: true, active: 'day' },
-    hedgehog: { label: 'Hedgehog', main: '#7a5a42', light: '#f2d6b3', front: 0.42, back: -0.4, top: 0.44, head: [0.24, -0.17, 0.13], scale: 0.75, active: 'night' },
-    raccoon: { label: 'Raccoon', main: '#8d8f96', light: '#eeeef0', front: 0.5, back: -0.66, top: 0.8, head: [0.25, -0.55, 0.18], scale: 0.95, active: 'night' },
-    bear: { label: 'Bear cub', main: '#8b5a3c', light: '#e8c7a0', front: 0.53, back: -0.4, top: 0.87, head: [0.25, -0.6, 0.2], scale: 1.1, active: 'day' },
-    bird: { label: 'Bird', main: '#4d96ff', light: '#ffc89a', front: 0.38, back: -0.5, top: 0.66, head: [0.15, -0.5, 0.15], scale: 0.55, flies: true, active: 'day' },
-    owl: { label: 'Owl', main: '#9c7a5b', light: '#f1e3cf', front: 0.32, back: -0.32, top: 0.92, head: [0, -0.62, 0.2], scale: 0.72, flies: true, active: 'night' },
-    bat: { label: 'Bat', main: '#6b5a7e', light: '#d7c7e6', front: 0.55, back: -0.55, top: 0.82, head: [0, -0.55, 0.15], scale: 0.62, flies: true, active: 'night' },
+    fox: { label: 'Fox', main: '#e8833a', light: '#fff3e0', front: 0.62, back: -0.86, top: 1.0, head: [0.3, -0.6, 0.19], scale: 1, active: 'both', nose: [0.59, -0.575] },
+    bunny: { label: 'Bunny', main: '#c8a98a', light: '#fff8ef', front: 0.37, back: -0.36, top: 1.0, head: [0.18, -0.5, 0.17], scale: 0.8, hops: true, active: 'day', nose: [0.34, -0.48] },
+    deer: { label: 'Deer', main: '#b0703a', light: '#fff2df', front: 0.52, back: -0.4, top: 1.1, head: [0.31, -0.92, 0.13], scale: 1.25, active: 'day', nose: [0.5, -0.895] },
+    squirrel: { label: 'Squirrel', main: '#c0632b', light: '#fbe3c8', front: 0.29, back: -0.5, top: 0.88, head: [0.12, -0.5, 0.14], scale: 0.75, hops: true, active: 'day', nose: [0.26, -0.48] },
+    hedgehog: { label: 'Hedgehog', main: '#7a5a42', light: '#f2d6b3', front: 0.42, back: -0.4, top: 0.44, head: [0.24, -0.17, 0.13], scale: 0.75, active: 'night', nose: [0.42, -0.145] },
+    raccoon: { label: 'Raccoon', main: '#8d8f96', light: '#eeeef0', front: 0.5, back: -0.66, top: 0.8, head: [0.25, -0.55, 0.18], scale: 0.95, active: 'night', nose: [0.46, -0.51] },
+    bear: { label: 'Bear cub', main: '#8b5a3c', light: '#e8c7a0', front: 0.53, back: -0.4, top: 0.87, head: [0.25, -0.6, 0.2], scale: 1.1, active: 'day', nose: [0.48, -0.58] },
+    bird: { label: 'Bird', main: '#4d96ff', light: '#ffc89a', front: 0.38, back: -0.5, top: 0.66, head: [0.15, -0.5, 0.15], scale: 0.55, flies: true, active: 'day', nose: [0.38, -0.5] },
+    owl: { label: 'Owl', main: '#9c7a5b', light: '#f1e3cf', front: 0.32, back: -0.32, top: 0.92, head: [0, -0.62, 0.2], scale: 0.72, flies: true, active: 'night', nose: [0, -0.53] },
+    bat: { label: 'Bat', main: '#6b5a7e', light: '#d7c7e6', front: 0.55, back: -0.55, top: 0.82, head: [0, -0.55, 0.15], scale: 0.62, flies: true, active: 'night', nose: [0, -0.515] },
   };
 
   function colorsOf(a) {
@@ -837,6 +837,50 @@
     });
   };
 
+  // ---------- little things animals do while you watch ----------
+
+  // A hind paw reaching up to scratch behind the ear (drawn behind the body).
+  function scratchLeg(ctx, c, p, k, t) {
+    // A back paw comes up behind the ear and scratches quickly.
+    const [hx, hy, hr] = k.head;
+    const w = Math.sin(t * 70);
+    const paw = [hx - hr * 0.75 + w * 0.025, hy + hr * 0.25 + Math.cos(t * 70) * 0.018];
+    const hip = [hx - hr * 1.5, Math.min(-0.08, hy + hr * 1.9)];
+    const knee = [hx - hr * 1.65, (hip[1] + paw[1]) / 2];
+    ctx.lineCap = 'round';
+    for (const [col, lw] of [[c.mid, 0.055], [c.main, 0.038]]) {
+      ctx.beginPath();
+      ctx.moveTo(hip[0], hip[1]);
+      ctx.quadraticCurveTo(knee[0], knee[1], paw[0], paw[1]);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+    }
+    ell(ctx, paw[0], paw[1], 0.034, 0.027, 0.6, c.main, c.mid);
+    ctx.lineWidth = 0.02;
+  }
+
+  function drawAct(ctx, c, p, k, act) {
+    const e = Math.sin(Math.min(1, Math.max(0, act.k)) * Math.PI); // 0 -> 1 -> 0
+    const [nx, ny] = k.nose || [k.front, k.head[1]];
+    const front = k.head[0] === 0; // owl and bat face us
+    if (act.type === 'scratch' && !k.flies) scratchLeg(ctx, c, p, k, act.k);
+    withHead(ctx, k, p, () => {
+      if (act.type === 'lick') {
+        // Tongue curls up to lick the nose, twice.
+        const lick = Math.abs(Math.sin(act.k * Math.PI * 2));
+        const tx = front ? nx : nx - 0.04;
+        const ty = ny + 0.05 - lick * 0.035;
+        ell(ctx, tx, ty, 0.03 * (0.4 + lick * 0.6) + 0.008, 0.022, front ? 0 : -0.5, '#ff7d9c', 'rgba(150,40,70,0.4)');
+      } else if (act.type === 'yawn') {
+        const mx = front ? nx : nx - 0.07;
+        const my = ny + 0.055;
+        ell(ctx, mx, my, 0.05 * e + 0.005, 0.05 * e + 0.004, 0, '#5a2a35');
+        ell(ctx, mx, my + 0.025 * e, 0.03 * e, 0.018 * e, 0, '#ff8fab');
+      }
+    });
+  }
+
   /**
    * Draw an animal with its feet at (x, y). size = pixels per animal unit.
    * pose: { facing: 1 | -1, ph: leg phase or null, blink, tilt, flap, t }
@@ -850,7 +894,10 @@
     ctx.lineWidth = 0.02;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    DRAW[a.kind] ? DRAW[a.kind](ctx, colorsOf(a), p, k) : DRAW.fox(ctx, colorsOf(a), p, k);
+    const c = colorsOf(a);
+    const act = p.act;
+    DRAW[a.kind] ? DRAW[a.kind](ctx, c, p, k) : DRAW.fox(ctx, c, p, k);
+    if (act) drawAct(ctx, c, p, k, act);
     ctx.restore();
   }
 

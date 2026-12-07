@@ -229,6 +229,17 @@
         hush(0.5, 0.05, 1800);
         hush(0.35, 0.025, 3500);
       },
+      wish() {
+        [1047, 1319, 1568, 2093, 2637].forEach((f, i) => tone(f, i * 0.12, 1.2, 0.03));
+      },
+      look() {
+        tone(523, 0, 0.25, 0.04);
+        tone(784, 0.1, 0.35, 0.04);
+      },
+      unlook() {
+        tone(784, 0, 0.25, 0.035);
+        tone(523, 0.1, 0.35, 0.035);
+      },
       shootingStar() {
         tone(2637, 0, 0.5, 0.018, { to: 1319 });
         tone(3136, 0.08, 0.45, 0.01, { to: 1568 });
@@ -337,12 +348,65 @@
     shooting.push({
       x: rand(0.15, 0.85) * W,
       y: rand(0.05, 0.3) * groundY,
-      vx: dir * rand(0.5, 0.8) * Math.max(W, H),
-      vy: rand(0.18, 0.32) * Math.max(W, H),
+      vx: dir * rand(0.26, 0.4) * Math.max(W, H),
+      vy: rand(0.09, 0.16) * Math.max(W, H),
       age: 0,
-      life: rand(0.9, 1.3),
+      life: rand(1.9, 2.5),
     });
     Sound.shootingStar();
+  }
+
+  /** The shooting star under a tap (screen position), if any. */
+  function hitShootingStar(px, py) {
+    for (const s of shooting) {
+      const hx = s.x + s.vx * s.age;
+      const hy = s.y + s.vy * s.age;
+      const tx = hx - s.vx * 0.5;
+      const ty = hy - s.vy * 0.5;
+      const dx = hx - tx;
+      const dy = hy - ty;
+      const k = clamp(((px - tx) * dx + (py - ty) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      if (Math.hypot(px - (tx + dx * k), py - (ty + dy * k)) < 44) return s;
+    }
+    return null;
+  }
+
+  const skySparkles = [];
+  function makeWish(s) {
+    const hx = s.x + s.vx * s.age;
+    const hy = s.y + s.vy * s.age;
+    shooting.splice(shooting.indexOf(s), 1);
+    for (let i = 0; i < 22; i++) {
+      const a = Math.random() * TAU;
+      const sp = rand(20, 90);
+      skySparkles.push({ x: hx, y: hy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, age: 0, life: rand(1.8, 3), r: rand(2, 4.5) });
+    }
+    note('✨ Make a wish! ✨', 3600);
+    setTimeout(() => note('⭐ I hope it comes true! ⭐', 3000), 3800);
+    Sound.wish();
+  }
+
+  function drawSkySparkles(dt) {
+    for (const p of skySparkles) {
+      p.age += dt;
+      p.vx *= 0.97;
+      p.vy = p.vy * 0.97 + 8 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      const k = p.age / p.life;
+      ctx.globalAlpha = Math.max(0, 1 - k) * (0.7 + Math.sin(p.age * 12) * 0.3);
+      ctx.fillStyle = '#fff6c8';
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const r = i % 2 ? p.r * 0.35 : p.r;
+        const a = (i / 8) * TAU;
+        ctx.lineTo(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    while (skySparkles.length && skySparkles[0].age > skySparkles[0].life) skySparkles.shift();
   }
 
   function drawShootingStars() {
@@ -351,7 +415,7 @@
       const fade = Math.sin(Math.min(1, k) * Math.PI);
       const hx = s.x + s.vx * s.age;
       const hy = s.y + s.vy * s.age;
-      const tail = 0.28;
+      const tail = 0.5;
       const tx = hx - s.vx * tail;
       const ty = hy - s.vy * tail;
       const g = ctx.createLinearGradient(hx, hy, tx, ty);
@@ -663,10 +727,20 @@
           a.timer = 0.3;
           break;
         }
-        if (asleep(a) && !(a.woken > 0)) a.pdir = -1;
+        if (asleep(a) && !(a.woken > 0) && a.watchTree == null) a.pdir = -1;
+        if (a.watchTree != null && a.pdir < 0 && a.p > 0.2) a.pdir = 1;
         if (a.pdir > 0) {
           a.p = Math.min(1, a.p + dt * 1.8 * sp);
-          if (a.p >= 1) {
+          if (a.p >= 1 && a.watchTree != null) {
+            if (asleep(a)) {
+              a.zT = (a.zT || 1) - dt;
+              if (a.zT <= 0) {
+                a.zT = rand(2, 3.5);
+                const sc = animalScale(a);
+                sleepyZ(a.x + a.facing * kindOf(a).head[0] * sc, a.y - kindOf(a).top * sc);
+              }
+            }
+          } else if (a.p >= 1) {
             a.timer -= dt * sp;
             if (a.timer <= 0 || a.leaving) a.pdir = -1;
           }
@@ -737,6 +811,11 @@
       }
       case 'sit':
         a.y = groundY - 1;
+        if (a.watchTree != null) {
+          const t = treeById(a.watchTree);
+          if (t) a.facing = Math.sign(treeX(t) - a.x) || 1;
+          break;
+        }
         a.timer -= dt * sp * (asleep(a) ? 10 : 1);
         if (a.timer <= 0) {
           a.tree = null;
@@ -867,6 +946,7 @@
         }
         return;
       }
+      if (a.watchTree != null) return; // stays put while we watch
       a.timer -= dt * sp;
       a.turnT -= dt * sp;
       if (a.turnT <= 0) {
@@ -956,8 +1036,248 @@
     if (a.blinkT < -0.14) a.blinkT = rand(2, 5);
     a.hop = Math.max(0, a.hop - dt * 1.8);
     if (a.woken > 0) a.woken -= dt;
+    updateActs(a, dt);
     if (kindOf(a).flies) updateBird(a, dt, sp);
     else updateGround(a, dt, sp);
+  }
+
+  // ---------- a little message on the scene ----------
+
+  let noteTimer = 0;
+  function note(text, ms) {
+    const el = $('note');
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => el.classList.remove('show'), ms || 2500);
+  }
+
+  // ---------- binoculars ----------
+
+  // mode: 'off', 'pick' (waiting for a tree to be tapped), 'on' or 'closing'.
+  const look = { mode: 'off', tree: null, e: 0, z: 1, tx: 0, ty: 0, zoomLandReady: false };
+  const landZoom = document.createElement('canvas');
+  const maskLayer = document.createElement('canvas');
+
+  function viewParams() {
+    const e = ease(clamp(look.e, 0, 1));
+    return {
+      z: 1 + (look.z - 1) * e,
+      cx: W / 2 + (look.tx - W / 2) * e,
+      cy: H / 2 + (look.ty - H / 2) * e,
+    };
+  }
+  function setView(c) {
+    const { z, cx, cy } = viewParams();
+    c.setTransform(DPR * z, 0, 0, DPR * z, DPR * (W / 2 - cx * z), DPR * (H / 2 - cy * z));
+  }
+  function toWorld(px, py) {
+    const { z, cx, cy } = viewParams();
+    return { x: (px - W / 2) / z + cx, y: (py - H / 2) / z + cy };
+  }
+
+  function lensGeom() {
+    const r = Math.min(W * 0.36, H * 0.46);
+    const ry = r * clamp((H * 0.46) / r, 1, 1.5); // a little taller on tall phones
+    const dx = Math.min(r * 0.62, W / 2 - r * 0.92);
+    return { r, ry, dx };
+  }
+  function inLens(px, py) {
+    const { r, ry, dx } = lensGeom();
+    const d = (x) => Math.hypot((px - x) / r, (py - H / 2) / ry);
+    return d(W / 2 - dx) < 1 || d(W / 2 + dx) < 1;
+  }
+
+  function buildMask() {
+    maskLayer.width = Math.round(W * DPR);
+    maskLayer.height = Math.round(H * DPR);
+    const g = maskLayer.getContext('2d');
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    g.fillStyle = 'rgba(18,20,28,0.94)';
+    g.fillRect(0, 0, W, H);
+    const { r, ry, dx } = lensGeom();
+    g.globalCompositeOperation = 'destination-out';
+    for (const x of [W / 2 - dx, W / 2 + dx]) {
+      g.save();
+      g.translate(x, H / 2);
+      g.scale(1, ry / r);
+      const gr = g.createRadialGradient(0, 0, r * 0.88, 0, 0, r);
+      gr.addColorStop(0, 'rgba(0,0,0,1)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr;
+      g.beginPath();
+      g.arc(0, 0, r, 0, TAU);
+      g.fill();
+      g.restore();
+    }
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  function buildLandZoom() {
+    look.zoomLandReady = false;
+    if (look.mode !== 'on') return;
+    landZoom.width = Math.round(W * DPR);
+    landZoom.height = Math.round(H * DPR);
+    const g = landZoom.getContext('2d');
+    const saveE = look.e;
+    look.e = 1;
+    setView(g);
+    look.e = saveE;
+    drawLand(g);
+    look.zoomLandReady = true;
+  }
+
+  function setLookButton() {
+    const b = $('binos');
+    const on = look.mode === 'on' || look.mode === 'pick';
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.querySelector('.x').hidden = !on;
+    b.querySelector('svg').style.display = on ? 'none' : '';
+  }
+
+  function startPick() {
+    if (!liveTrees().length) {
+      note('Plant a tree first! 🌳');
+      return;
+    }
+    look.mode = 'pick';
+    note('Tap a tree to look closer 🔍', 3000);
+    setLookButton();
+  }
+
+  /** Where an animal sits next to the tree while we look (slot 0, 1, 2...). */
+  function slotX(a, t) {
+    const k = kindOf(a);
+    const sc = animalScale(a);
+    const h = treeH(t);
+    // First seat is on the side toward the middle of the view.
+    const inward = look.tx >= treeX(t) ? 1 : -1;
+    const side = a.slot % 2 ? -inward : inward;
+    const row = Math.floor(a.slot / 2);
+    const cover = (t.shape === 'bush' ? 0.72 : Math.max(F.coverHalf(t.shape, 0.05), 0.08)) * h;
+    const x = treeX(t) + side * (cover + sc * (0.15 + k.front + row * 1.3));
+    const half = (W / (2 * look.z)) * 0.8;
+    return clamp(x, Math.max(look.tx - half, W * 0.04), Math.min(look.tx + half, W * 0.96));
+  }
+
+  /** Point the binoculars at a tree, keeping the view inside the forest. */
+  function aimAt(t) {
+    const h = treeH(t);
+    const z = clamp((lensGeom().ry * 1.75) / h, 1.5, 3.4);
+    look.z = z;
+    const hw = W / (2 * z);
+    const hh = H / (2 * z);
+    look.tx = clamp(treeX(t), hw, W - hw);
+    look.ty = clamp(treeBase(t) - h * (t.shape === 'bush' ? 0.45 : 0.42), hh, H - hh);
+  }
+
+  function lookAt(t) {
+    look.mode = 'on';
+    look.tree = t.id;
+    aimAt(t);
+    buildLandZoom();
+    setLookButton();
+    Sound.look();
+
+    // Who lives here? They come out to say hello and stay while we watch.
+    const visitors = [];
+    for (const a of animals) {
+      if (a.leaving) continue;
+      if (kindOf(a).flies) {
+        if (a.st === 'perch' && a.tree === t.id) {
+          a.watchTree = t.id;
+          a.actT = rand(0.5, 1.5);
+        }
+        continue;
+      }
+      if ((a.st === 'hide' || a.st === 'peek') && a.tree === t.id) visitors.push(a);
+    }
+    if (!visitors.length) {
+      // Nobody home: the nearest animal that is awake comes over.
+      let best = null;
+      let bestD = Infinity;
+      for (const a of animals) {
+        if (kindOf(a).flies || a.leaving || a.st === 'out' || asleep(a) || !fits(a, t)) continue;
+        const d = Math.abs(a.x - treeX(t));
+        if (d < bestD) {
+          bestD = d;
+          best = a;
+        }
+      }
+      if (best) visitors.push(best);
+    }
+    visitors.slice(0, 4).forEach((a, i) => {
+      a.watchTree = t.id;
+      a.slot = i;
+      a.act = null;
+      a.actT = rand(1, 2);
+      if (asleep(a)) {
+        // Too sleepy to come out: a sleepy peek instead.
+        if (a.st === 'hide') startPeek(a, t);
+        return;
+      }
+      if (a.st === 'hide' || a.st === 'peek') a.tree = t.id;
+      startRun(a, { type: 'spot', x: slotX(a, t) });
+    });
+  }
+
+  function stopLook() {
+    if (look.mode === 'on') Sound.unlook();
+    look.mode = look.e > 0 ? 'closing' : 'off';
+    for (const a of animals) {
+      if (a.watchTree == null) continue;
+      a.watchTree = null;
+      a.act = null;
+      if (a.st === 'sit') a.timer = rand(0.8, 2.5);
+      if (a.st === 'perch') a.timer = rand(1, 4);
+      if (a.st === 'peek') a.timer = rand(0.3, 1.2);
+    }
+    setLookButton();
+  }
+
+  function updateLook(dt) {
+    const want = look.mode === 'on' ? 1 : 0;
+    if (look.e < want) look.e = Math.min(1, look.e + dt * 1.6);
+    else if (look.e > want) look.e = Math.max(0, look.e - dt * 1.8);
+    if (look.mode === 'closing' && look.e <= 0) {
+      look.mode = 'off';
+      look.tree = null;
+    }
+    if (look.mode === 'on' && !treeById(look.tree)) stopLook();
+  }
+
+  const ACTS = {
+    ground: [['lick', 1.3], ['scratch', 1.5], ['yawn', 1.5], ['wag', 1.6], ['hop', 0.7], ['look', 2.2], ['lick', 1.3]],
+    sleepy: [['yawn', 1.6]],
+    bird: [['preen', 1.4], ['hop', 0.7], ['flutter', 0.8], ['look', 2]],
+    owl: [['look', 2.4], ['yawn', 1.6], ['blink', 0.6]],
+    bat: [['yawn', 1.6], ['flutter', 0.9], ['lick', 1.3]],
+  };
+
+  /** While we watch, animals do little things now and then. */
+  function updateActs(a, dt) {
+    const k = kindOf(a);
+    const ready =
+      a.watchTree != null &&
+      (a.st === 'sit' || (a.st === 'perch' && !asleep(a)) || (a.st === 'peek' && a.p >= 1));
+    if (!ready) {
+      a.act = null;
+      return;
+    }
+    if (a.act) {
+      if (a.t - a.act.t0 > a.act.dur) {
+        a.act = null;
+        a.actT = rand(1, 2.6);
+      }
+      return;
+    }
+    a.actT -= dt;
+    if (a.actT > 0) return;
+    const list = asleep(a) ? ACTS.sleepy : k.flies ? ACTS[a.kind] || ACTS.bird : ACTS.ground;
+    const [type, dur] = pick(list);
+    a.act = { type, t0: a.t, dur };
+    if (type === 'hop') a.hop = 1;
   }
 
   // ---------- particles ----------
@@ -1117,8 +1437,22 @@
     // Hills and ground.
     landLayer.width = Math.round(W * DPR);
     landLayer.height = Math.round(H * DPR);
-    const g = landLayer.getContext('2d');
-    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const lg = landLayer.getContext('2d');
+    lg.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawLand(lg);
+    buildMask();
+    if (look.mode === 'on' && treeById(look.tree)) {
+      aimAt(treeById(look.tree));
+      buildLandZoom();
+    }
+
+    // Moving things in the sky.
+    buildSkyThings(rnd);
+  }
+
+  /** Hills, grass, flowers and mushrooms, in screen pixels (g already transformed). */
+  function drawLand(g) {
+    const rnd = F.seededRandom(21);
     const hill = (base, amp, color, seed, treesToo) => {
       const r2 = F.seededRandom(seed);
       const pts = [];
@@ -1225,7 +1559,9 @@
       }
     }
 
-    // Moving things in the sky.
+  }
+
+  function buildSkyThings(rnd) {
     clouds = [];
     const nc = Math.max(3, Math.round(W / 220));
     for (let i = 0; i < nc; i++) {
@@ -1296,6 +1632,31 @@
       pose.ph = a.ph;
     } else if (a.st === 'peek' || a.st === 'sit') {
       pose.tilt = Math.sin(a.t * 1.4) * 0.12;
+    }
+    if (a.act) {
+      const k = (a.t - a.act.t0) / a.act.dur;
+      pose.act = { type: a.act.type, k };
+      switch (a.act.type) {
+        case 'scratch':
+          pose.tilt = 0.28 + Math.sin(k * 50) * 0.04;
+          break;
+        case 'wag':
+          pose.t = a.t * 4;
+          break;
+        case 'look':
+          pose.tilt = Math.sin(k * TAU) * 0.3;
+          break;
+        case 'preen':
+          pose.tilt = Math.sin(k * Math.PI) * 0.7;
+          break;
+        case 'flutter':
+          pose.flap = a.t * 26;
+          break;
+        case 'yawn':
+        case 'blink':
+          pose.blink = true;
+          break;
+      }
     }
     return pose;
   }
@@ -1375,6 +1736,7 @@
       ctx.globalAlpha = 1;
     }
     drawShootingStars();
+    drawSkySparkles(lastDt);
 
     // Sun: up from t = -0.03 to 0.57.
     const ks = (((t + 0.03) % 1) + 1) % 1 / 0.6;
@@ -1428,8 +1790,15 @@
     ctx = worldCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, worldLayer.width, worldLayer.height);
-    ctx.drawImage(landLayer, 0, 0);
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    if (look.e <= 0) {
+      ctx.drawImage(landLayer, 0, 0);
+    } else if (look.e >= 1 && look.zoomLandReady) {
+      ctx.drawImage(landZoom, 0, 0);
+    } else {
+      setView(ctx);
+      ctx.drawImage(landLayer, 0, 0, W, H);
+    }
+    setView(ctx);
     // Ground animals live just behind the trees, so they can hide.
     for (const a of animals) if (!kindOf(a).flies) drawGroundAnimal(a);
     for (const t of trees) drawTree(t);
@@ -1437,16 +1806,17 @@
     drawParticles();
     const [r, g, b, al] = sky.tint;
     if (al > 0.005) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = 'source-atop';
       ctx.fillStyle = `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${al.toFixed(3)})`;
-      ctx.fillRect(0, 0, W, H);
+      ctx.fillRect(0, 0, worldLayer.width, worldLayer.height);
       ctx.globalCompositeOperation = 'source-over';
     }
 
     ctx = mainCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(worldLayer, 0, 0);
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    setView(ctx);
 
     // Fireflies and sleepy z's glow on top.
     const glowAlpha = clamp((sky.dark - 0.5) / 0.4, 0, 1);
@@ -1461,14 +1831,25 @@
       }
     }
     drawZs();
+
+    // Looking through the binoculars.
+    if (look.e > 0) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = ease(clamp(look.e, 0, 1));
+      ctx.drawImage(maskLayer, 0, 0);
+      ctx.globalAlpha = 1;
+    }
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   }
 
   // ---------- main loop ----------
 
   let last = performance.now();
   let clockSaveT = 10;
+  let lastDt = 0;
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
+    lastDt = dt;
     last = now;
     clock += dt;
 
@@ -1479,6 +1860,7 @@
     }
     trees = trees.filter((t) => !(t.leaving && t.grow <= 0));
     advanceClock(dt);
+    updateLook(dt);
     sky = skyAt(state.tod);
     nightVisitors();
     updateShootingStars(dt);
@@ -1582,7 +1964,7 @@
         if (asleep(a)) a.woken = 3; // a sleepy peek
         startPeek(a, t);
       } else if (a.st === 'perch' && a.tree === t.id) {
-        if (asleep(a)) a.hop = 1; // just stirs in its sleep
+        if (asleep(a) || a.watchTree != null) a.hop = 1; // just stirs
         else flyNext(a);
       }
     }
@@ -1595,12 +1977,19 @@
     const x = ev.clientX - r.left;
     const y = ev.clientY - r.top;
     canvas.setPointerCapture(ev.pointerId);
-    const a = hitAnimal(x, y);
-    press = { id: ev.pointerId, x, y, animal: a, tree: a ? null : hitTree(x, y), dragging: false };
+    const star = hitShootingStar(x, y);
+    if (star) {
+      press = { id: ev.pointerId, x, y, star };
+      return;
+    }
+    const w = toWorld(x, y);
+    const a = hitAnimal(w.x, w.y);
+    const tree = a ? null : hitTree(w.x, w.y);
+    press = { id: ev.pointerId, x, y, wx: w.x, wy: w.y, animal: a, tree, dragging: false };
   });
 
   canvas.addEventListener('pointermove', (ev) => {
-    if (!press || ev.pointerId !== press.id || !press.tree) return;
+    if (!press || ev.pointerId !== press.id || !press.tree || look.mode !== 'off') return;
     const r = canvas.getBoundingClientRect();
     const x = ev.clientX - r.left;
     if (!press.dragging && Math.abs(x - press.x) < 8) return;
@@ -1620,10 +2009,35 @@
       return;
     }
     if (cancelled) return;
+    if (p.star) {
+      if (shooting.includes(p.star)) makeWish(p.star);
+      return;
+    }
+    if (look.mode === 'pick') {
+      // Look at the tapped tree, or the nearest one.
+      let t = p.tree;
+      if (!t) {
+        let best = Infinity;
+        for (const c of liveTrees()) {
+          const d = Math.abs(treeX(c) - p.wx);
+          if (d < best) {
+            best = d;
+            t = c;
+          }
+        }
+      }
+      if (t) lookAt(t);
+      else stopLook();
+      return;
+    }
+    if (look.mode === 'on' && !inLens(p.x, p.y)) {
+      stopLook();
+      return;
+    }
     if (p.animal) hello(p.animal);
     else if (p.tree) rustle(p.tree);
     else {
-      butterfly(p.x, p.y);
+      butterfly(p.wx, p.wy);
       Sound.flutter();
     }
   }
@@ -1960,6 +2374,11 @@
     setupDivider();
     applyPanelSize();
     $('hidePanel').addEventListener('click', () => setPanel(false));
+    $('binos').addEventListener('click', (ev) => {
+      bump(ev.currentTarget);
+      if (look.mode === 'off' || look.mode === 'closing') startPick();
+      else stopLook();
+    });
     $('sound').addEventListener('click', (ev) => {
       bump(ev.currentTarget);
       state.sound = !state.sound;

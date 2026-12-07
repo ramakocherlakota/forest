@@ -404,3 +404,52 @@ body.watching .fab {
     height: 56px;
   }
 }
+
+/* Binoculars */
+#binos {
+  position: absolute;
+  left: calc(12px + env(safe-area-inset-left));
+  top: calc(12px + env(safe-area-inset-top));
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.6);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  font-size: 26px;
+  color: #3b3550;
+  z-index: 2;
+}
+#binos svg {
+  width: 38px;
+  height: 26px;
+}
+#binos.on {
+  background: rgba(255, 236, 160, 0.9);
+}
+
+/* Little messages on the scene */
+#note {
+  position: absolute;
+  left: 50%;
+  top: 22%;
+  transform: translate(-50%, -50%) scale(0.92);
+  max-width: 86%;
+  padding: 12px 22px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #3b3550;
+  font-size: clamp(18px, 4.5vw, 28px);
+  font-weight: 700;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s ease, transform 0.6s ease;
+  z-index: 2;
+}
+#note.show {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
