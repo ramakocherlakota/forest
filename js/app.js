@@ -229,6 +229,10 @@
         hush(0.5, 0.05, 1800);
         hush(0.35, 0.025, 3500);
       },
+      shootingStar() {
+        tone(2637, 0, 0.5, 0.018, { to: 1319 });
+        tone(3136, 0.08, 0.45, 0.01, { to: 1568 });
+      },
       flutter() {
         tone(1568, 0, 0.16, 0.025);
         tone(2093, 0.07, 0.2, 0.02);
@@ -315,6 +319,59 @@
   }
 
   let sky = skyAt(state.tod);
+
+  // Shooting stars, now and then on a dark night.
+  const shooting = [];
+  let nextShootingStar = 8;
+  function updateShootingStars(dt) {
+    for (const s of shooting) s.age += dt;
+    while (shooting.length && shooting[0].age > shooting[0].life) shooting.shift();
+    if (sky.dark < 0.8) {
+      nextShootingStar = Math.max(nextShootingStar, rand(4, 10));
+      return;
+    }
+    nextShootingStar -= dt;
+    if (nextShootingStar > 0) return;
+    nextShootingStar = rand(12, 35);
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    shooting.push({
+      x: rand(0.15, 0.85) * W,
+      y: rand(0.05, 0.3) * groundY,
+      vx: dir * rand(0.5, 0.8) * Math.max(W, H),
+      vy: rand(0.18, 0.32) * Math.max(W, H),
+      age: 0,
+      life: rand(0.9, 1.3),
+    });
+    Sound.shootingStar();
+  }
+
+  function drawShootingStars() {
+    for (const s of shooting) {
+      const k = s.age / s.life;
+      const fade = Math.sin(Math.min(1, k) * Math.PI);
+      const hx = s.x + s.vx * s.age;
+      const hy = s.y + s.vy * s.age;
+      const tail = 0.28;
+      const tx = hx - s.vx * tail;
+      const ty = hy - s.vy * tail;
+      const g = ctx.createLinearGradient(hx, hy, tx, ty);
+      g.addColorStop(0, `rgba(255,255,240,${(0.95 * fade).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(255,255,240,0)');
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = '#fffbe6';
+      ctx.beginPath();
+      ctx.arc(hx, hy, 2.4, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
   const isNight = () => sky.dark > 0.6;
 
   /** Is this animal asleep right now? */
@@ -1317,6 +1374,7 @@
       }
       ctx.globalAlpha = 1;
     }
+    drawShootingStars();
 
     // Sun: up from t = -0.03 to 0.57.
     const ks = (((t + 0.03) % 1) + 1) % 1 / 0.6;
@@ -1423,6 +1481,7 @@
     advanceClock(dt);
     sky = skyAt(state.tod);
     nightVisitors();
+    updateShootingStars(dt);
     for (const a of animals) updateAnimal(a, dt);
     animals = animals.filter((a) => !a.gone && !(a.leaving && a.st === 'out'));
     updateParticles(dt);

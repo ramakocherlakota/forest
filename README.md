@@ -7,7 +7,7 @@ A calm, phone-friendly forest. Plant trees and watch cute animals peek out from 
 - **Tap an animal** to say hello, or tap the sky or grass for a butterfly.
 - **Gentle sounds** (off until you turn them on): a note for each animal, rustling leaves, birds chirping and owls hooting now and then.
 - **Day and night:** the sun moves slowly across the sky and sets, the sky turns to sunset and then night, and the moon and stars come out, then dawn again (about four minutes for a whole day). Or pick ☀️ day, 🌅 sunset or 🌙 night to stay there.
-- **Night animals:** at night the day animals go to sleep (little z's float up), and owls, bats, raccoons, hedgehogs and foxes come out. A couple of bats visit every night, with fireflies all around.
+- **Night animals:** at night the day animals go to sleep (little z's float up), and owls, bats, raccoons, hedgehogs and foxes come out. A couple of bats visit every night, with fireflies all around and a shooting star now and then.
 - Three speeds, and **Just watch** to hide the controls. The screen stays on while you watch.
 
 Plain HTML, CSS and JavaScript with no build step. It works offline once it has loaded, and you can add it to the home screen. Everything is saved on this device only.
