@@ -3,10 +3,12 @@
 A calm, phone-friendly forest. Plant trees and watch cute animals peek out from behind them and scamper by.
 
 - **Trees:** pine, round, birch, tall, blossom or bush, in different leaf colors and sizes. Drag a tree to move it; tap it to rustle its leaves (and see who was hiding there).
-- **Animals:** fox, bunny, deer, squirrel, hedgehog, raccoon, bear cub, bird and owl, in natural or fun colors. Animals on the ground hide behind trees, peek out and run between them; birds and owls hop between the treetops.
+- **Animals:** fox, bunny, deer, squirrel, hedgehog, raccoon, bear cub, bird, owl and bat, in natural or fun colors. Animals on the ground hide behind trees, peek out and run between them; birds and owls hop between the treetops.
 - **Tap an animal** to say hello, or tap the sky or grass for a butterfly.
 - **Gentle sounds** (off until you turn them on): a note for each animal, rustling leaves, birds chirping and owls hooting now and then.
-- **Day, sunset or night** (with stars and fireflies), three speeds, and **Just watch** to hide the controls. The screen stays on while you watch.
+- **Day and night:** the sun moves slowly across the sky and sets, the sky turns to sunset and then night, and the moon and stars come out, then dawn again (about four minutes for a whole day). Or pick ☀️ day, 🌅 sunset or 🌙 night to stay there.
+- **Night animals:** at night the day animals go to sleep (little z's float up), and owls, bats, raccoons, hedgehogs and foxes come out. A couple of bats visit every night, with fireflies all around.
+- Three speeds, and **Just watch** to hide the controls. The screen stays on while you watch.
 
 Plain HTML, CSS and JavaScript with no build step. It works offline once it has loaded, and you can add it to the home screen. Everything is saved on this device only.
 

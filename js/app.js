@@ -37,6 +37,7 @@
   ];
 
   const TIMES = [
+    { id: 'cycle', icon: '🔄', label: 'Day and night' },
     { id: 'day', icon: '☀️', label: 'Day' },
     { id: 'sunset', icon: '🌅', label: 'Sunset' },
     { id: 'night', icon: '🌙', label: 'Night' },
@@ -62,6 +63,22 @@
     { kind: 'hedgehog', color: 'natural', size: 'medium' },
     { kind: 'bird', color: 'natural', size: 'medium' },
     { kind: 'owl', color: 'natural', size: 'medium' },
+    { kind: 'raccoon', color: 'natural', size: 'medium' },
+    { kind: 'bat', color: 'natural', size: 'medium' },
+  ];
+
+  // One whole day and night takes this many seconds at medium speed.
+  const DAY_LENGTH = 240;
+  // Where the clock stops for the fixed times of day (0 = sunrise).
+  const FIXED_TIME = { day: 0.25, sunset: 0.505, night: 0.76 };
+
+  // The sky through the day. t: 0 sunrise, 0.5 sunset, 0.75 midnight.
+  const DAY = { top: '#7ec8ee', mid: '#a6dcf4', bot: '#cdeefa', tint: [0, 0, 0, 0], dark: 0, cloud: [255, 255, 255, 0.85] };
+  const NIGHT = { top: '#0e1636', mid: '#1b2a5e', bot: '#36497f', tint: [15, 25, 75, 0.45], dark: 1, cloud: [150, 160, 210, 0.22] };
+  const DAWN = { top: '#6f78c4', mid: '#e9a7b5', bot: '#ffd6a8', tint: [255, 160, 120, 0.12], dark: 0.35, cloud: [255, 214, 214, 0.8] };
+  const SUNSET = { top: '#7a77c9', mid: '#f6a38f', bot: '#ffd9a0', tint: [255, 120, 70, 0.14], dark: 0.25, cloud: [255, 200, 190, 0.8] };
+  const SKY_KEYS = [
+    [0, DAWN], [0.07, DAY], [0.43, DAY], [0.5, SUNSET], [0.58, NIGHT], [0.93, NIGHT], [1, DAWN],
   ];
 
   const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -95,14 +112,15 @@
             tree: state.tree,
             animal: state.animal,
             speed: state.speed,
-            time: state.time,
+            timeMode: state.timeMode,
+            tod: state.tod,
             panelOpen: state.panelOpen,
             panelSize: state.panelSize,
             sound: state.sound,
             trees: trees.filter((t) => !t.leaving).map((t) => ({
               shape: t.shape, color: t.color, size: t.size, x: t.x, z: t.z, seed: t.seed,
             })),
-            animals: animals.filter((a) => !a.leaving).map((a) => ({ kind: a.kind, color: a.color, size: a.size })),
+            animals: animals.filter((a) => !a.leaving && !a.visitor).map((a) => ({ kind: a.kind, color: a.color, size: a.size })),
           })
         );
       } catch (e) {
@@ -119,7 +137,8 @@
     tree: Object.assign({ shape: 'round', color: '#40916c', size: 'medium' }, saved.tree),
     animal: Object.assign({ kind: 'fox', color: 'natural', size: 'medium' }, saved.animal),
     speed: saved.speed || (reduceMotion ? 'slow' : 'medium'),
-    time: saved.time || 'day',
+    timeMode: TIMES.some((t) => t.id === saved.timeMode) ? saved.timeMode : 'cycle',
+    tod: typeof saved.tod === 'number' ? saved.tod % 1 : 0.2,
     panelOpen: typeof saved.panelOpen === 'boolean' ? saved.panelOpen : true,
     panelSize: Object.assign({ bottom: null, side: null }, saved.panelSize),
     sound: saved.sound === true, // off unless turned on
@@ -249,8 +268,10 @@
   let stars = [];
 
   const canvas = $('scene');
-  const ctx = canvas.getContext('2d');
-  const skyLayer = document.createElement('canvas');
+  const mainCtx = canvas.getContext('2d');
+  let ctx = mainCtx; // what the drawing code draws on right now
+  const worldLayer = document.createElement('canvas');
+  const worldCtx = worldLayer.getContext('2d');
   const landLayer = document.createElement('canvas');
   let W = 0;
   let H = 0;
@@ -260,6 +281,63 @@
 
   const speedValue = () => (SPEEDS.find((s) => s.id === state.speed) || SPEEDS[1]).value;
   const sizeOf = (list, id) => list.find((z) => z.id === id) || list[1];
+
+  // ---------- time of day ----------
+
+  function hexRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const mixNum = (a, b, k) => a + (b - a) * k;
+  const mixHex = (a, b, k) => {
+    const x = hexRgb(a);
+    const y = hexRgb(b);
+    return `rgb(${x.map((v, i) => Math.round(mixNum(v, y[i], k))).join(',')})`;
+  };
+  const mixArr = (a, b, k) => a.map((v, i) => mixNum(v, b[i], k));
+
+  /** What the sky looks like at time t (0..1). */
+  function skyAt(t) {
+    let i = 0;
+    while (i < SKY_KEYS.length - 2 && t > SKY_KEYS[i + 1][0]) i++;
+    const [t0, a] = SKY_KEYS[i];
+    const [t1, b] = SKY_KEYS[i + 1];
+    const k = clamp((t - t0) / (t1 - t0), 0, 1);
+    const e = k * k * (3 - 2 * k);
+    return {
+      top: mixHex(a.top, b.top, e),
+      mid: mixHex(a.mid, b.mid, e),
+      bot: mixHex(a.bot, b.bot, e),
+      tint: mixArr(a.tint, b.tint, e),
+      cloud: mixArr(a.cloud, b.cloud, e),
+      dark: mixNum(a.dark, b.dark, e),
+    };
+  }
+
+  let sky = skyAt(state.tod);
+  const isNight = () => sky.dark > 0.6;
+
+  /** Is this animal asleep right now? */
+  function asleep(a) {
+    const act = (F.ANIMALS[a.kind] || {}).active;
+    if (act === 'day') return isNight();
+    if (act === 'night' && (F.ANIMALS[a.kind] || {}).flies) return !isNight();
+    return false;
+  }
+  /** Night animals on the ground are a bit sleepy in the day. */
+  const lazy = (a) => (F.ANIMALS[a.kind] || {}).active === 'night' && !isNight();
+
+  function advanceClock(dt) {
+    if (state.timeMode === 'cycle') {
+      state.tod = (state.tod + (dt * speedValue()) / DAY_LENGTH) % 1;
+      return;
+    }
+    // Glide forward to the chosen time, so the sun keeps going the same way.
+    let d = FIXED_TIME[state.timeMode] - state.tod;
+    if (d < 0) d += 1;
+    if (d > 0.995) d = 0;
+    if (d > 0) state.tod = (state.tod + Math.min(d, dt * 0.07)) % 1;
+  }
 
   // ---------- trees ----------
 
@@ -372,7 +450,7 @@
   }
 
   function addAnimal() {
-    if (animals.filter((a) => !a.leaving).length >= MAX_ANIMALS) return;
+    if (animals.filter((a) => !a.leaving && !a.visitor).length >= MAX_ANIMALS) return;
     const a = makeAnimal(state.animal);
     bringIn(a);
     animals.push(a);
@@ -383,7 +461,7 @@
   function removeAnimal() {
     for (let i = animals.length - 1; i >= 0; i--) {
       const a = animals[i];
-      if (a.leaving) continue;
+      if (a.leaving || a.visitor) continue;
       a.leaving = true;
       if (kindOf(a).flies) flyAway(a);
       else if (a.st === 'out') animals.splice(i, 1);
@@ -404,6 +482,10 @@
 
   function groundTarget(a, entering) {
     const options = liveTrees().filter((t) => t.id !== a.tree && t.grow >= 1 && fits(a, t));
+    if (asleep(a)) {
+      // Bedtime: off to a tree to sleep behind, or home out of sight.
+      return options.length ? { type: 'tree', id: pick(options).id } : { type: 'away' };
+    }
     const r = Math.random();
     if (options.length && r < 0.62) return { type: 'tree', id: pick(options).id };
     if (r < 0.88 || entering) return { type: 'spot', x: rand(0.08, 0.92) * W };
@@ -499,7 +581,17 @@
           break;
         }
         a.x = treeX(t);
-        a.timer -= dt * sp;
+        if (asleep(a) && !a.leaving) {
+          // Sleeping behind the tree.
+          a.zT = (a.zT || rand(1, 3)) - dt;
+          if (a.zT <= 0) {
+            a.zT = rand(2.5, 4.5);
+            const h = treeH(t);
+            sleepyZ(treeX(t) + rand(-0.05, 0.05) * h, treeBase(t) - h * (t.shape === 'bush' ? 0.95 : 0.3));
+          }
+          break;
+        }
+        a.timer -= dt * sp * (lazy(a) ? 0.4 : 1);
         if (a.timer <= 0) {
           if (a.leaving) startRun(a, { type: 'away' });
           else if (Math.random() < 0.6) startPeek(a, t);
@@ -514,6 +606,7 @@
           a.timer = 0.3;
           break;
         }
+        if (asleep(a) && !(a.woken > 0)) a.pdir = -1;
         if (a.pdir > 0) {
           a.p = Math.min(1, a.p + dt * 1.8 * sp);
           if (a.p >= 1) {
@@ -566,6 +659,11 @@
             a.timer = rand(0.8, 3);
           }
         } else if (tg.type === 'spot') {
+          if (asleep(a)) {
+            a.target = groundTarget(a);
+            if (a.target.type !== 'away') a.dir = Math.sign(targetX(a.target) - a.x) || a.dir;
+            break;
+          }
           if ((a.x - tg.x) * a.dir >= 0) {
             a.st = 'sit';
             a.timer = rand(1.8, 4);
@@ -582,13 +680,14 @@
       }
       case 'sit':
         a.y = groundY - 1;
-        a.timer -= dt * sp;
+        a.timer -= dt * sp * (asleep(a) ? 10 : 1);
         if (a.timer <= 0) {
           a.tree = null;
           startRun(a, a.leaving ? { type: 'away' } : groundTarget(a));
         }
         break;
       case 'out':
+        if (asleep(a) && !a.leaving) break; // asleep at home
         a.timer -= dt * sp;
         if (a.timer <= 0) bringIn(a);
         break;
@@ -612,6 +711,11 @@
       F.PERCHES[t.shape].forEach((_, i) => {
         if (!taken.has(perchKey(t, i))) list.push({ tree: t.id, i });
       });
+    }
+    // Bats like to hang under a branch, not sit on a treetop.
+    if (a.kind === 'bat') {
+      const branches = list.filter((c) => c.i > 0);
+      if (branches.length) return branches;
     }
     return list;
   }
@@ -644,6 +748,22 @@
   function flyNext(a) {
     a.perch = null;
     const free = freePerches(a);
+    if (a.visitor && asleep(a)) {
+      flyAway(a);
+      return;
+    }
+    if (asleep(a)) {
+      // Time to sleep: find a branch, or go home.
+      if (free.length && !a.leaving) perchOn(a, pick(free));
+      else flyAway(a);
+      return;
+    }
+    if (a.kind === 'bat' && !a.leaving && Math.random() < 0.7) {
+      // Bats flit about in the night sky.
+      flyTo(a, rand(0.05, 0.95) * W, rand(0.1, 0.55) * H, { type: 'sky' });
+      a.fdur *= 0.6;
+      return;
+    }
     if (a.leaving || !free.length || Math.random() < 0.12) {
       if (a.leaving || Math.random() < 0.5) {
         flyAway(a);
@@ -653,7 +773,10 @@
       flyTo(a, rand(0.1, 0.9) * W, rand(0.12, 0.45) * H, { type: 'sky' });
       return;
     }
-    const choice = pick(free);
+    perchOn(a, pick(free));
+  }
+
+  function perchOn(a, choice) {
     const t = treeById(choice.tree);
     a.perch = perchKey(t, choice.i);
     const p = perchPoint(t, choice.i);
@@ -677,14 +800,24 @@
       const p = perchPoint(t, a.perchI);
       a.x = p.x;
       a.y = p.y;
+      if (asleep(a) && !a.leaving) {
+        if (a.visitor) flyAway(a);
+        a.zT = (a.zT || rand(1, 3)) - dt;
+        if (a.zT <= 0) {
+          a.zT = rand(2.5, 4.5);
+          const sc = animalScale(a);
+          sleepyZ(a.x + sc * 0.2, a.y + (a.kind === 'bat' ? sc * 0.3 : -sc * 0.8));
+        }
+        return;
+      }
       a.timer -= dt * sp;
       a.turnT -= dt * sp;
       if (a.turnT <= 0) {
         a.facing = -a.facing;
         a.turnT = rand(2, 6);
-        if (!owl) a.hop = Math.max(a.hop, 0.6);
-        if (!owl && state.time !== 'night' && Math.random() < 0.35) Sound.chirp();
-        if (owl && state.time === 'night' && Math.random() < 0.25) Sound.hoot();
+        if (!owl && a.kind !== 'bat') a.hop = Math.max(a.hop, 0.6);
+        if (a.kind === 'bird' && Math.random() < 0.35) Sound.chirp();
+        if (owl && Math.random() < 0.25) Sound.hoot();
       }
       if (a.timer <= 0 || a.leaving) flyNext(a);
     } else if (a.st === 'fly') {
@@ -709,18 +842,17 @@
       const u = 1 - k;
       a.x = u * u * a.fx + 2 * u * k * cx + k * k * a.tx;
       a.y = u * u * a.fy + 2 * u * k * cy + k * k * a.ty;
-      a.flap = (a.flap || 0) + dt * (owl ? 9 : 20);
+      a.flap = (a.flap || 0) + dt * (owl ? 9 : a.kind === 'bat' ? 24 : 20);
       if (a.ft >= 1) {
         if (th.type === 'perch') {
           a.st = 'perch';
           a.tree = th.tree;
           a.perchI = th.i;
-          if (owl) {
-            if (state.time === 'night' || Math.random() < 0.3) Sound.hoot();
-          } else if (state.time !== 'night') {
-            Sound.chirp();
+          if (!asleep(a)) {
+            if (owl) Sound.hoot();
+            else if (a.kind === 'bird') Sound.chirp();
           }
-          a.timer = owl ? rand(8, 18) : rand(4, 10);
+          a.timer = owl ? rand(8, 18) : a.kind === 'bat' ? rand(2, 5) : rand(4, 10);
           a.turnT = rand(1.5, 5);
         } else if (th.type === 'sky') {
           flyNext(a);
@@ -730,8 +862,33 @@
         }
       }
     } else if (a.st === 'out') {
+      if (a.visitor && asleep(a)) {
+        a.gone = true;
+        return;
+      }
+      if (asleep(a) && !a.leaving) return; // asleep at home
       a.timer -= dt * sp;
       if (a.timer <= 0) bringIn(a);
+    }
+    if (a.st === 'fly' && a.kind === 'bat') a.y += Math.sin(a.flap * 0.35) * H * 0.08 * dt;
+  }
+
+  // A couple of bats visit every night, even if none were added.
+  let visitorsCame = false;
+  function nightVisitors() {
+    if (!isNight()) {
+      visitorsCame = false;
+      return;
+    }
+    if (visitorsCame) return;
+    visitorsCame = true;
+    if (animals.some((a) => a.kind === 'bat' && !a.leaving)) return;
+    for (let i = 0; i < 2; i++) {
+      const a = makeAnimal({ kind: 'bat', color: 'natural', size: i ? 'small' : 'medium' });
+      a.visitor = true;
+      a.st = 'out';
+      a.timer = rand(1, 6);
+      animals.push(a);
     }
   }
 
@@ -741,6 +898,7 @@
     a.blinkT -= dt;
     if (a.blinkT < -0.14) a.blinkT = rand(2, 5);
     a.hop = Math.max(0, a.hop - dt * 1.8);
+    if (a.woken > 0) a.woken -= dt;
     if (kindOf(a).flies) updateBird(a, dt, sp);
     else updateGround(a, dt, sp);
   }
@@ -764,6 +922,11 @@
         life: 6,
       });
     }
+  }
+
+  function sleepyZ(x, y) {
+    if (particles.filter((p) => p.type === 'z').length > 14) return;
+    particles.push({ type: 'z', x, y, vy: H * 0.03, ph: Math.random() * TAU, r: H * 0.034, life: 2.6 });
   }
 
   function hearts(x, y) {
@@ -808,6 +971,9 @@
           p.x += Math.sin(p.ph) * H * 0.04 * dt;
           p.rot += dt * 1.5;
         }
+      } else if (p.type === 'z') {
+        p.y -= p.vy * dt;
+        p.x += Math.sin(p.ph) * 6 * dt;
       } else if (p.type === 'heart') {
         p.y -= p.vy * dt;
         p.x += Math.sin(p.ph * 2) * 10 * dt;
@@ -829,6 +995,23 @@
       c.x += c.v * dt * speedValue();
       if (c.x - c.w > W) c.x = -c.w * 1.2;
     }
+  }
+
+  function drawZs() {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const p of particles) {
+      if (p.type !== 'z') continue;
+      const age = 2.6 - p.life;
+      ctx.globalAlpha = Math.min(1, p.life / 0.8, age * 3) * 0.85;
+      ctx.font = `bold ${Math.round(p.r * (0.7 + age * 0.25))}px system-ui, sans-serif`;
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = 'rgba(40,50,90,0.5)';
+      ctx.lineWidth = 2;
+      ctx.strokeText('z', p.x, p.y);
+      ctx.fillText('z', p.x, p.y);
+    }
+    ctx.globalAlpha = 1;
   }
 
   function drawParticles() {
@@ -867,45 +1050,17 @@
 
   // ---------- scenery ----------
 
-  const SKIES = {
-    day: ['#7ec8ee', '#cdeefa'],
-    sunset: ['#7a77c9', '#f6a38f', '#ffd9a0'],
-    night: ['#3a4f8f', '#7088c0'],
-  };
-
   function buildScene() {
     const rnd = F.seededRandom(21);
     groundY = H * 0.8;
 
-    // Sky.
-    skyLayer.width = Math.round(W * DPR);
-    skyLayer.height = Math.round(H * DPR);
-    let g = skyLayer.getContext('2d');
-    g.setTransform(DPR, 0, 0, DPR, 0, 0);
-    const stops = SKIES[state.time] || SKIES.day;
-    const grad = g.createLinearGradient(0, 0, 0, groundY);
-    stops.forEach((c, i) => grad.addColorStop(i / (stops.length - 1), c));
-    g.fillStyle = grad;
-    g.fillRect(0, 0, W, H);
-    if (state.time !== 'night') {
-      const sx = state.time === 'day' ? W * 0.82 : W * 0.28;
-      const sy = state.time === 'day' ? H * 0.15 : H * 0.6;
-      const r = H * 0.055;
-      const glow = g.createRadialGradient(sx, sy, r * 0.5, sx, sy, r * 3);
-      glow.addColorStop(0, 'rgba(255,240,180,0.7)');
-      glow.addColorStop(1, 'rgba(255,240,180,0)');
-      g.fillStyle = glow;
-      g.fillRect(sx - r * 3, sy - r * 3, r * 6, r * 6);
-      g.fillStyle = state.time === 'day' ? '#ffe066' : '#ffb35c';
-      g.beginPath();
-      g.arc(sx, sy, r, 0, TAU);
-      g.fill();
-    }
+    worldLayer.width = Math.round(W * DPR);
+    worldLayer.height = Math.round(H * DPR);
 
     // Hills and ground.
     landLayer.width = Math.round(W * DPR);
     landLayer.height = Math.round(H * DPR);
-    g = landLayer.getContext('2d');
+    const g = landLayer.getContext('2d');
     g.setTransform(DPR, 0, 0, DPR, 0, 0);
     const hill = (base, amp, color, seed, treesToo) => {
       const r2 = F.seededRandom(seed);
@@ -1036,7 +1191,8 @@
   }
 
   function drawCloud(c) {
-    ctx.fillStyle = state.time === 'night' ? 'rgba(200,210,240,0.25)' : 'rgba(255,255,255,0.85)';
+    const [r, g, b, al] = sky.cloud;
+    ctx.fillStyle = `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${al.toFixed(3)})`;
     ctx.beginPath();
     ctx.ellipse(c.x, c.y, c.w, c.w * 0.32, 0, 0, TAU);
     ctx.ellipse(c.x - c.w * 0.4, c.y - c.w * 0.12, c.w * 0.38, c.w * 0.3, 0, 0, TAU);
@@ -1071,7 +1227,7 @@
     const pose = {
       facing: a.facing || 1,
       ph: null,
-      blink: a.blinkT < 0,
+      blink: a.blinkT < 0 || (asleep(a) && a.st !== 'fly' && !(a.woken > 0 && Math.sin(a.t * 3) > -0.3)),
       tilt: 0,
       t: a.t,
       flap: null,
@@ -1123,17 +1279,37 @@
     const sc = animalScale(a);
     const y = a.y - Math.sin(a.hop * Math.PI) * sc * 0.25;
     const pose = poseOf(a);
+    if (a.kind === 'bat' && a.st === 'perch') {
+      // Bats hang upside down under the branch.
+      ctx.save();
+      ctx.translate(a.x, a.y + sc * 0.04);
+      ctx.scale(1, -1);
+      F.drawAnimal(ctx, a, 0, 0, sc, pose);
+      ctx.restore();
+      return;
+    }
     F.drawAnimal(ctx, a, a.x, y + (a.st === 'fly' ? sc * 0.3 : 0), sc, pose);
   }
 
-  function drawWorld(withOverlay) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(skyLayer, 0, 0);
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  /** Where the sun or moon is, k = 0 (rising on the left) .. 1 (setting on the right). */
+  function arcPos(k) {
+    const horizon = groundY - H * 0.06;
+    return { x: W * (-0.06 + 1.12 * k), y: horizon - Math.sin(k * Math.PI) * (horizon - H * 0.1) };
+  }
 
-    if (state.time === 'night') {
+  function drawSky() {
+    const t = state.tod;
+    const grad = ctx.createLinearGradient(0, 0, 0, groundY);
+    grad.addColorStop(0, sky.top);
+    grad.addColorStop(0.55, sky.mid);
+    grad.addColorStop(1, sky.bot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    const starAlpha = clamp((sky.dark - 0.45) / 0.5, 0, 1);
+    if (starAlpha > 0) {
       for (const s of stars) {
-        ctx.globalAlpha = 0.55 + Math.sin(clock * 1.5 + s.ph) * 0.4;
+        ctx.globalAlpha = starAlpha * (0.55 + Math.sin(clock * 1.5 + s.ph) * 0.4);
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.r, 0, TAU);
@@ -1141,59 +1317,98 @@
       }
       ctx.globalAlpha = 1;
     }
-    for (const cl of clouds) drawCloud(cl);
 
+    // Sun: up from t = -0.03 to 0.57.
+    const ks = (((t + 0.03) % 1) + 1) % 1 / 0.6;
+    if (ks <= 1) {
+      const { x, y } = arcPos(ks);
+      const low = 1 - Math.sin(ks * Math.PI);
+      const r = H * 0.055;
+      const glow = ctx.createRadialGradient(x, y, r * 0.5, x, y, r * 3.2);
+      glow.addColorStop(0, `rgba(255,${Math.round(240 - low * 70)},${Math.round(180 - low * 90)},0.7)`);
+      glow.addColorStop(1, 'rgba(255,220,160,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(x - r * 3.2, y - r * 3.2, r * 6.4, r * 6.4);
+      ctx.fillStyle = mixHex('#ffe066', '#ff9e4f', clamp(low * 1.4 - 0.3, 0, 1));
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fill();
+    }
+
+    // Moon: up from t = 0.55 to 1.03.
+    const km = (((t - 0.55) % 1) + 1) % 1 / 0.48;
+    if (km <= 1) {
+      const { x, y } = arcPos(km);
+      const r = H * 0.045;
+      const glow = ctx.createRadialGradient(x, y, r * 0.6, x, y, r * 3);
+      glow.addColorStop(0, 'rgba(255,250,220,0.35)');
+      glow.addColorStop(1, 'rgba(255,250,220,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(x - r * 3, y - r * 3, r * 6, r * 6);
+      ctx.fillStyle = '#fff6d5';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(220,210,170,0.6)';
+      for (const [dx, dy, rr] of [[-0.3, -0.2, 0.18], [0.25, 0.25, 0.14], [0.1, -0.35, 0.1]]) {
+        ctx.beginPath();
+        ctx.arc(x + dx * r, y + dy * r, rr * r, 0, TAU);
+        ctx.fill();
+      }
+    }
+
+    for (const cl of clouds) drawCloud(cl);
+  }
+
+  function drawWorld() {
+    ctx = mainCtx;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawSky();
+
+    // The land, trees and animals go on their own layer, so the evening light
+    // can tint them without dimming the sky, the moon and the stars.
+    ctx = worldCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, worldLayer.width, worldLayer.height);
     ctx.drawImage(landLayer, 0, 0);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-
     // Ground animals live just behind the trees, so they can hide.
     for (const a of animals) if (!kindOf(a).flies) drawGroundAnimal(a);
     for (const t of trees) drawTree(t);
     for (const a of animals) if (kindOf(a).flies) drawBird(a);
     drawParticles();
+    const [r, g, b, al] = sky.tint;
+    if (al > 0.005) {
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillStyle = `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${al.toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = 'source-over';
+    }
 
-    if (withOverlay) {
-      if (state.time === 'night') {
-        ctx.fillStyle = 'rgba(15,25,75,0.42)';
-        ctx.fillRect(0, 0, W, H);
-        // Moon and fireflies glow on top.
-        const mx = W * 0.82;
-        const my = H * 0.14;
-        const r = H * 0.045;
-        const glow = ctx.createRadialGradient(mx, my, r * 0.6, mx, my, r * 3);
-        glow.addColorStop(0, 'rgba(255,250,220,0.35)');
-        glow.addColorStop(1, 'rgba(255,250,220,0)');
-        ctx.fillStyle = glow;
-        ctx.fillRect(mx - r * 3, my - r * 3, r * 6, r * 6);
-        ctx.fillStyle = '#fff6d5';
-        ctx.beginPath();
-        ctx.arc(mx, my, r, 0, TAU);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(220,210,170,0.6)';
-        for (const [dx, dy, rr] of [[-0.3, -0.2, 0.18], [0.25, 0.25, 0.14], [0.1, -0.35, 0.1]]) {
-          ctx.beginPath();
-          ctx.arc(mx + dx * r, my + dy * r, rr * r, 0, TAU);
-          ctx.fill();
-        }
-        for (const f of fireflies) {
-          const on = 0.5 + Math.sin(f.ph * 2.2) * 0.5;
-          const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, 9);
-          g.addColorStop(0, `rgba(255,250,150,${0.9 * on})`);
-          g.addColorStop(1, 'rgba(255,250,150,0)');
-          ctx.fillStyle = g;
-          ctx.fillRect(f.x - 9, f.y - 9, 18, 18);
-        }
-      } else if (state.time === 'sunset') {
-        ctx.fillStyle = 'rgba(255,120,70,0.12)';
-        ctx.fillRect(0, 0, W, H);
+    ctx = mainCtx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(worldLayer, 0, 0);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    // Fireflies and sleepy z's glow on top.
+    const glowAlpha = clamp((sky.dark - 0.5) / 0.4, 0, 1);
+    if (glowAlpha > 0) {
+      for (const f of fireflies) {
+        const on = (0.5 + Math.sin(f.ph * 2.2) * 0.5) * glowAlpha;
+        const gr = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, 9);
+        gr.addColorStop(0, `rgba(255,250,150,${(0.9 * on).toFixed(3)})`);
+        gr.addColorStop(1, 'rgba(255,250,150,0)');
+        ctx.fillStyle = gr;
+        ctx.fillRect(f.x - 9, f.y - 9, 18, 18);
       }
     }
+    drawZs();
   }
 
   // ---------- main loop ----------
 
   let last = performance.now();
+  let clockSaveT = 10;
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
@@ -1205,11 +1420,18 @@
       else if (t.grow < 1) t.grow = Math.min(1, t.grow + dt * 1.6);
     }
     trees = trees.filter((t) => !(t.leaving && t.grow <= 0));
+    advanceClock(dt);
+    sky = skyAt(state.tod);
+    nightVisitors();
     for (const a of animals) updateAnimal(a, dt);
-    animals = animals.filter((a) => !(a.leaving && a.st === 'out'));
+    animals = animals.filter((a) => !a.gone && !(a.leaving && a.st === 'out'));
     updateParticles(dt);
+    if ((clockSaveT -= dt) <= 0) {
+      clockSaveT = 10;
+      save();
+    }
 
-    drawWorld(true);
+    drawWorld();
     drawPreview();
     requestAnimationFrame(frame);
   }
@@ -1297,8 +1519,13 @@
     leavesFrom(t);
     for (const a of animals) {
       if (a.leaving) continue;
-      if (a.st === 'hide' && a.tree === t.id) startPeek(a, t);
-      else if (a.st === 'perch' && a.tree === t.id) flyNext(a);
+      if (a.st === 'hide' && a.tree === t.id) {
+        if (asleep(a)) a.woken = 3; // a sleepy peek
+        startPeek(a, t);
+      } else if (a.st === 'perch' && a.tree === t.id) {
+        if (asleep(a)) a.hop = 1; // just stirs in its sleep
+        else flyNext(a);
+      }
     }
   }
 
@@ -1453,7 +1680,6 @@
       b.addEventListener('click', () => {
         Sound.tick();
         state[key] = s.id;
-        if (key === 'time') buildScene();
         refreshControls();
         save();
       });
@@ -1476,7 +1702,7 @@
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     }
     for (const p of document.querySelectorAll('.page')) p.hidden = p.dataset.page !== state.mode;
-    markSelected($('times'), state.time);
+    markSelected($('times'), state.timeMode);
     markSelected($('speeds'), state.speed);
     const soundBtn = $('sound');
     soundBtn.textContent = state.sound ? '🔈 Sound on' : '🔇 Sound off';
@@ -1513,7 +1739,7 @@
   let lastMode = '';
   function updateCounts() {
     const isTrees = state.mode === 'trees';
-    const n = isTrees ? liveTrees().length : animals.filter((a) => !a.leaving).length;
+    const n = isTrees ? liveTrees().length : animals.filter((a) => !a.leaving && !a.visitor).length;
     const max = isTrees ? MAX_TREES : MAX_ANIMALS;
     const label = isTrees
       ? state.tree.shape === 'bush'
@@ -1649,7 +1875,7 @@
     );
     swatches($('animalColors'), ANIMAL_COLORS, 'animal');
     lookButtons($('animalSizes'), ANIMAL_SIZES, 'animal', 'size');
-    iconButtons($('times'), TIMES, 'time');
+    iconButtons($('times'), TIMES, 'timeMode');
     iconButtons($('speeds'), SPEEDS, 'speed');
 
     for (const b of document.querySelectorAll('.mode')) {

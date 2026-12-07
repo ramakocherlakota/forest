@@ -444,16 +444,18 @@
   const OUT = 'rgba(40,25,20,0.35)';
 
   // Metrics in animal units: nose (front), tail end (back), top, head centre.
+  // active: when the animal is up and about ('day', 'night' or 'both').
   const ANIMALS = {
-    fox: { label: 'Fox', main: '#e8833a', light: '#fff3e0', front: 0.62, back: -0.86, top: 1.0, head: [0.3, -0.6, 0.19], scale: 1 },
-    bunny: { label: 'Bunny', main: '#c8a98a', light: '#fff8ef', front: 0.37, back: -0.36, top: 1.0, head: [0.18, -0.5, 0.17], scale: 0.8, hops: true },
-    deer: { label: 'Deer', main: '#b0703a', light: '#fff2df', front: 0.52, back: -0.4, top: 1.1, head: [0.31, -0.92, 0.13], scale: 1.25 },
-    squirrel: { label: 'Squirrel', main: '#c0632b', light: '#fbe3c8', front: 0.29, back: -0.5, top: 0.88, head: [0.12, -0.5, 0.14], scale: 0.75, hops: true },
-    hedgehog: { label: 'Hedgehog', main: '#7a5a42', light: '#f2d6b3', front: 0.42, back: -0.4, top: 0.44, head: [0.24, -0.17, 0.13], scale: 0.75 },
-    raccoon: { label: 'Raccoon', main: '#8d8f96', light: '#eeeef0', front: 0.5, back: -0.66, top: 0.8, head: [0.25, -0.55, 0.18], scale: 0.95 },
-    bear: { label: 'Bear cub', main: '#8b5a3c', light: '#e8c7a0', front: 0.53, back: -0.4, top: 0.87, head: [0.25, -0.6, 0.2], scale: 1.1 },
-    bird: { label: 'Bird', main: '#4d96ff', light: '#ffc89a', front: 0.38, back: -0.5, top: 0.66, head: [0.15, -0.5, 0.15], scale: 0.55, flies: true },
-    owl: { label: 'Owl', main: '#9c7a5b', light: '#f1e3cf', front: 0.32, back: -0.32, top: 0.92, head: [0, -0.62, 0.2], scale: 0.72, flies: true },
+    fox: { label: 'Fox', main: '#e8833a', light: '#fff3e0', front: 0.62, back: -0.86, top: 1.0, head: [0.3, -0.6, 0.19], scale: 1, active: 'both' },
+    bunny: { label: 'Bunny', main: '#c8a98a', light: '#fff8ef', front: 0.37, back: -0.36, top: 1.0, head: [0.18, -0.5, 0.17], scale: 0.8, hops: true, active: 'day' },
+    deer: { label: 'Deer', main: '#b0703a', light: '#fff2df', front: 0.52, back: -0.4, top: 1.1, head: [0.31, -0.92, 0.13], scale: 1.25, active: 'day' },
+    squirrel: { label: 'Squirrel', main: '#c0632b', light: '#fbe3c8', front: 0.29, back: -0.5, top: 0.88, head: [0.12, -0.5, 0.14], scale: 0.75, hops: true, active: 'day' },
+    hedgehog: { label: 'Hedgehog', main: '#7a5a42', light: '#f2d6b3', front: 0.42, back: -0.4, top: 0.44, head: [0.24, -0.17, 0.13], scale: 0.75, active: 'night' },
+    raccoon: { label: 'Raccoon', main: '#8d8f96', light: '#eeeef0', front: 0.5, back: -0.66, top: 0.8, head: [0.25, -0.55, 0.18], scale: 0.95, active: 'night' },
+    bear: { label: 'Bear cub', main: '#8b5a3c', light: '#e8c7a0', front: 0.53, back: -0.4, top: 0.87, head: [0.25, -0.6, 0.2], scale: 1.1, active: 'day' },
+    bird: { label: 'Bird', main: '#4d96ff', light: '#ffc89a', front: 0.38, back: -0.5, top: 0.66, head: [0.15, -0.5, 0.15], scale: 0.55, flies: true, active: 'day' },
+    owl: { label: 'Owl', main: '#9c7a5b', light: '#f1e3cf', front: 0.32, back: -0.32, top: 0.92, head: [0, -0.62, 0.2], scale: 0.72, flies: true, active: 'night' },
+    bat: { label: 'Bat', main: '#6b5a7e', light: '#d7c7e6', front: 0.55, back: -0.55, top: 0.82, head: [0, -0.55, 0.15], scale: 0.62, flies: true, active: 'night' },
   };
 
   function colorsOf(a) {
@@ -782,6 +784,57 @@
         poly(ctx, [-0.03, -0.56, 0.03, -0.56, 0, -0.5], '#f4a261');
       });
     },
+  };
+
+  DRAW.bat = function (ctx, c, p, k) {
+    const flying = p.flap != null;
+    for (const s of [-1, 1]) {
+      if (flying) {
+        const lift = -Math.sin(p.flap) * 0.28;
+        const tipX = s * 0.56;
+        const tipY = -0.5 + lift;
+        ctx.beginPath();
+        ctx.moveTo(s * 0.08, -0.44);
+        ctx.quadraticCurveTo(s * 0.3, -0.62 + lift, tipX, tipY);
+        // Scalloped lower edge, back to the body.
+        const n = 3;
+        for (let i = 1; i <= n; i++) {
+          const x = tipX + ((s * 0.1 - tipX) * i) / n;
+          const y = tipY + ((-0.24 - tipY) * i) / n;
+          const mx = tipX + ((s * 0.1 - tipX) * (i - 0.5)) / n;
+          const my = tipY + ((-0.24 - tipY) * (i - 0.5)) / n;
+          ctx.quadraticCurveTo(mx, my - 0.07, x, y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = c.mid;
+        ctx.fill();
+        ctx.strokeStyle = OUT;
+        ctx.stroke();
+      } else {
+        ell(ctx, s * 0.12, -0.33, 0.075, 0.19, s * 0.15, c.mid, OUT);
+      }
+    }
+    ell(ctx, 0, -0.33, 0.13, 0.17, 0, c.main, OUT);
+    ell(ctx, 0, -0.3, 0.07, 0.11, 0, c.light);
+    if (!flying) {
+      leg(ctx, -0.04, -0.17, 0.15, 0, 0.025, c.dark);
+      leg(ctx, 0.04, -0.17, 0.15, 0, 0.025, c.dark);
+    }
+    withHead(ctx, k, p, () => {
+      poly(ctx, [-0.13, -0.6, -0.18, -0.82, -0.03, -0.67], c.main, OUT);
+      poly(ctx, [0.13, -0.6, 0.18, -0.82, 0.03, -0.67], c.main, OUT);
+      poly(ctx, [-0.12, -0.64, -0.15, -0.76, -0.06, -0.67], c.light);
+      poly(ctx, [0.12, -0.64, 0.15, -0.76, 0.06, -0.67], c.light);
+      circ(ctx, 0, -0.55, 0.15, c.main, OUT);
+      ell(ctx, 0, -0.5, 0.075, 0.05, 0, c.light);
+      eye(ctx, -0.055, -0.57, 0.032, p.blink);
+      eye(ctx, 0.055, -0.57, 0.032, p.blink);
+      circ(ctx, 0, -0.515, 0.014, '#2b1d16');
+      poly(ctx, [-0.025, -0.48, -0.015, -0.45, -0.005, -0.48], '#ffffff');
+      poly(ctx, [0.025, -0.48, 0.015, -0.45, 0.005, -0.48], '#ffffff');
+      blush(ctx, -0.09, -0.5, 0.03);
+      blush(ctx, 0.09, -0.5, 0.03);
+    });
   };
 
   /**
