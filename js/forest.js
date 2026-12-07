@@ -933,6 +933,123 @@
     ctx.restore();
   }
 
+  // ---------- snowmen ----------
+
+  const SCARVES = ['#e63946', '#4d96ff', '#2a9d8f', '#ff70a6', '#ffb703', '#8e7dbe'];
+
+  /**
+   * A snowman standing at (x, y), `size` pixels tall.
+   * o: seed (looks), build (0..1: balls are rolled one by one, then dressed),
+   *    melt (0..1), wiggle (0..1), hop (0..1, the hat hops), facing (1 or -1).
+   */
+  function drawSnowman(ctx, x, y, size, o) {
+    const rnd = seededRandom(o.seed || 1);
+    const scarf = SCARVES[Math.floor(rnd() * SCARVES.length)];
+    const topHat = rnd() < 0.5;
+    const hatColor = SCARVES[Math.floor(rnd() * SCARVES.length)];
+    const build = o.build == null ? 1 : o.build;
+    const melt = o.melt || 0;
+    const ball = (k) => Math.max(0, Math.min(1, build * 3.3 - k));
+    const dressed = Math.max(0, Math.min(1, (build - 0.9) * 10)) * (1 - Math.min(1, melt * 2.5));
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size * (o.facing || 1), size);
+    // A puddle of snow (bigger as it melts).
+    ell(ctx, 0, 0, 0.26 + melt * 0.18, 0.05 + melt * 0.02, 0, 'rgba(235,243,250,0.95)');
+    ctx.rotate(Math.sin((o.t || 0) * 16) * (o.wiggle || 0) * 0.12);
+    ctx.scale(1 + melt * 0.3, 1 - melt * 0.8);
+    ctx.lineWidth = 0.012;
+    const snowBall = (cy, r, k) => {
+      if (k <= 0) return;
+      const rr = r * (0.3 + 0.7 * k);
+      const g = ctx.createRadialGradient(-rr * 0.35, cy - rr * 0.4, rr * 0.1, 0, cy, rr);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(1, '#d9e6f0');
+      ell(ctx, 0, cy + (r - rr), rr, rr * 0.96, 0, g, 'rgba(110,140,170,0.45)');
+    };
+    snowBall(-0.2, 0.21, ball(0));
+    // Stick arms go in before the middle ball covers their ends.
+    if (dressed > 0) {
+      ctx.save();
+      ctx.globalAlpha *= dressed;
+      ctx.strokeStyle = '#6b4a33';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 0.022;
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(s * 0.08, -0.55);
+        ctx.lineTo(s * 0.3, -0.68 + (o.wiggle || 0) * Math.sin((o.t || 0) * 20) * 0.04 * s);
+        ctx.moveTo(s * 0.24, -0.645);
+        ctx.lineTo(s * 0.29, -0.6);
+        ctx.moveTo(s * 0.24, -0.645);
+        ctx.lineTo(s * 0.27, -0.71);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    snowBall(-0.53, 0.16, ball(1));
+    snowBall(-0.78, 0.12, ball(2));
+    if (dressed > 0) {
+      ctx.save();
+      ctx.globalAlpha *= dressed;
+      // Buttons.
+      for (const by of [-0.46, -0.54, -0.62]) circ(ctx, 0, by, 0.016, '#3a3a40');
+      // Scarf.
+      ctx.fillStyle = scarf;
+      ctx.beginPath();
+      ctx.ellipse(0, -0.67, 0.12, 0.035, 0, 0, TAU);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-0.06, -0.67);
+      ctx.lineTo(-0.1, -0.52);
+      ctx.lineTo(-0.04, -0.52);
+      ctx.lineTo(-0.01, -0.66);
+      ctx.fill();
+      ctx.strokeStyle = shade(scarf, -0.3);
+      ctx.lineWidth = 0.008;
+      for (const sx of [-0.09, -0.07, -0.05]) {
+        ctx.beginPath();
+        ctx.moveTo(sx, -0.53);
+        ctx.lineTo(sx + 0.003, -0.5);
+        ctx.stroke();
+      }
+      // Face: coal eyes and smile, carrot nose.
+      circ(ctx, -0.04, -0.81, 0.016, '#2b2b30');
+      circ(ctx, 0.045, -0.81, 0.016, '#2b2b30');
+      for (let i = 0; i < 5; i++) {
+        const a = Math.PI * (0.25 + i * 0.125);
+        circ(ctx, Math.cos(a) * 0.06, -0.77 + Math.sin(a) * 0.04, 0.009, '#2b2b30');
+      }
+      ctx.fillStyle = '#f77f00';
+      ctx.beginPath();
+      ctx.moveTo(0.005, -0.79);
+      ctx.lineTo(0.13, -0.775);
+      ctx.lineTo(0.005, -0.765);
+      ctx.closePath();
+      ctx.fill();
+      // Hat (it hops when tapped).
+      ctx.translate(0, -(o.hop || 0) * 0.1);
+      ctx.rotate(-0.12 + (o.hop || 0) * 0.15);
+      if (topHat) {
+        ctx.fillStyle = '#2b2b30';
+        ctx.fillRect(-0.12, -0.89, 0.24, 0.025);
+        ctx.fillRect(-0.075, -1.03, 0.15, 0.15);
+        ctx.fillStyle = hatColor;
+        ctx.fillRect(-0.075, -0.92, 0.15, 0.025);
+      } else {
+        ctx.fillStyle = hatColor;
+        ctx.beginPath();
+        ctx.ellipse(0, -0.87, 0.115, 0.1, 0, Math.PI, TAU);
+        ctx.fill();
+        ctx.fillStyle = shade(hatColor, 0.45);
+        ctx.fillRect(-0.12, -0.885, 0.24, 0.035);
+        circ(ctx, 0, -0.985, 0.035, '#ffffff');
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   // ---------- animals ----------
 
   const OUT = 'rgba(40,25,20,0.35)';
@@ -1417,6 +1534,7 @@
     STUMP_TOP,
     MUSHROOMS,
     drawMushroom,
+    drawSnowman,
     PERCHES,
     ANIMALS,
     coverHalf,

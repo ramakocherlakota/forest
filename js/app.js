@@ -162,6 +162,7 @@
             timeMode: state.timeMode,
             season: state.season,
             yr: state.yr,
+            moon: state.moon,
             tod: state.tod,
             panelOpen: state.panelOpen,
             panelSize: state.panelSize,
@@ -199,6 +200,7 @@
     speed: saved.speed || (reduceMotion ? 'slow' : 'medium'),
     timeMode: TIMES.some((t) => t.id === saved.timeMode) ? saved.timeMode : 'cycle',
     season: SEASONS.some((t) => t.id === saved.season) ? saved.season : 'cycle',
+    moon: Number.isInteger(saved.moon) ? saved.moon : 4, // which night of the moon's month (4 = full)
     yr: typeof saved.yr === 'number' ? ((saved.yr % 4) + 4) % 4 : 1.5,
     tod: typeof saved.tod === 'number' ? saved.tod % 1 : 0.2,
     panelOpen: typeof saved.panelOpen === 'boolean' ? saved.panelOpen : true,
@@ -345,6 +347,15 @@
         const f = kind === 'tall' ? 420 : kind === 'shelf' ? 260 : kind === 'button' ? 380 : 320;
         tone(f, 0, 0.32, 0.06, { to: f * 2, attack: 0.01 });
         tone(f * 2, 0.12, 0.25, 0.03, { to: f * 1.2 });
+      },
+      snowman() {
+        tone(523, 0, 0.18, 0.05, { type: 'triangle' });
+        tone(659, 0.13, 0.18, 0.05, { type: 'triangle' });
+        tone(784, 0.26, 0.32, 0.045, { type: 'triangle' });
+      },
+      moon() {
+        tone(659, 0, 0.6, 0.035);
+        tone(988, 0.15, 0.7, 0.03);
       },
       wish() {
         [1047, 1319, 1568, 2093, 2637].forEach((f, i) => tone(f, i * 0.12, 1.2, 0.03));
@@ -567,7 +578,9 @@
 
   function advanceClock(dt) {
     if (state.timeMode === 'cycle') {
+      const before = state.tod;
       state.tod = (state.tod + (dt * speedValue()) / DAY_LENGTH) % 1;
+      if (state.tod < before) state.moon++; // a new day: tonight's moon is a little different
       return;
     }
     // Glide forward to the chosen time, so the sun keeps going the same way.
@@ -916,6 +929,82 @@
       const m = makeMushroom({ kind, where, size, color: 'natural' });
       if (placeMushroom(m)) mushrooms.push(m);
     }
+  }
+
+  // ---------- snowmen (in winter) ----------
+
+  let snowmen = [];
+  const snowmanBase = (sm) => groundY + (0.015 + sm.gy * 0.06) * H;
+  const snowmanSize = () => H * 0.13;
+
+  function placeSnowmen() {
+    const n = W > 700 ? 3 : 2;
+    for (let i = 0; i < n; i++) {
+      let best = null;
+      let bestD = -1;
+      for (let tries = 0; tries < 40; tries++) {
+        const gx = rand(0.06, 0.94);
+        let d = Infinity;
+        for (const t of liveTrees()) d = Math.min(d, Math.abs(t.x - gx) - (isLow(t) ? 0.03 : 0));
+        for (const o of snowmen) d = Math.min(d, Math.abs(o.gx - gx) * 0.8);
+        for (const m of mushrooms) if (m.host == null) d = Math.min(d, Math.abs(m.gx - gx) * 2);
+        if (d > bestD) {
+          bestD = d;
+          best = gx;
+        }
+      }
+      snowmen.push({
+        gx: best, gy: rand(0.3, 0.95), seed: (Math.random() * 1e6) | 0, facing: Math.random() < 0.5 ? -1 : 1,
+        build: 0, melt: 0, wiggle: 0, hop: 0, t: 0,
+      });
+    }
+  }
+
+  function updateSnowmen(dt) {
+    const k = SW[3];
+    if (k <= 0.001) {
+      snowmen = [];
+      return;
+    }
+    if (!snowmen.length) placeSnowmen();
+    // Built as the snow comes; they melt when spring arrives.
+    const melting = state.yr >= 3.5 || state.yr < 1;
+    for (const sm of snowmen) {
+      sm.build = melting ? 1 : k;
+      sm.melt = melting ? 1 - k : 0;
+      sm.wiggle = Math.max(0, sm.wiggle - dt * 1.1);
+      sm.hop = Math.max(0, sm.hop - dt * 2.2);
+      sm.t += dt;
+    }
+  }
+
+  function drawSnowmanAt(sm) {
+    F.drawSnowman(ctx, sm.gx * W, snowmanBase(sm), snowmanSize(), sm);
+  }
+
+  function hitSnowman(px, py) {
+    const size = snowmanSize();
+    for (const sm of snowmen) {
+      if (sm.build < 0.6 || sm.melt > 0.5) continue;
+      const x = sm.gx * W;
+      const base = snowmanBase(sm);
+      if (Math.abs(px - x) < size * 0.3 && py < base + 6 && py > base - size * 1.02) return sm;
+    }
+    return null;
+  }
+
+  function tapSnowman(sm) {
+    sm.wiggle = 1;
+    sm.hop = 1;
+    const x = sm.gx * W;
+    const y = snowmanBase(sm) - snowmanSize() * 0.95;
+    for (let i = 0; i < 10; i++) {
+      particles.push({
+        type: 'spore', x: x + rand(-8, 8), y, vx: rand(-25, 25), vy: -rand(10, 35),
+        ph: Math.random() * TAU, r: rand(1.5, 3), color: '#ffffff', life: rand(1, 1.6), max: 1.6,
+      });
+    }
+    Sound.snowman();
   }
 
   // ---------- animals ----------
@@ -2222,6 +2311,14 @@
     F.drawAnimal(ctx, a, a.x, y + (a.st === 'fly' ? sc * 0.3 : 0), sc, pose);
   }
 
+  // The moon's month: 8 nights from new moon, through full moon, and back.
+  const MOON_NAMES = [
+    ['🌑', 'New moon'], ['🌒', 'Crescent moon'], ['🌓', 'Half moon'], ['🌔', 'Almost full moon'],
+    ['🌕', 'Full moon'], ['🌖', 'Almost full moon'], ['🌗', 'Half moon'], ['🌘', 'Crescent moon'],
+  ];
+  const moonPhase = () => (((state.moon % 8) + 8) % 8) / 8;
+  let moonSpot = null;
+
   /** Where the sun or moon is, k = 0 (rising on the left) .. 1 (setting on the right). */
   function arcPos(k) {
     const horizon = groundY - H * 0.06;
@@ -2276,18 +2373,44 @@
       const glow = ctx.createRadialGradient(x, y, r * 0.6, x, y, r * 3);
       glow.addColorStop(0, 'rgba(255,250,220,0.35)');
       glow.addColorStop(1, 'rgba(255,250,220,0)');
+      const phase = moonPhase();
+      const lit = (1 - Math.cos(phase * TAU)) / 2; // 0 new .. 1 full
+      ctx.globalAlpha = 0.25 + lit * 0.75;
       ctx.fillStyle = glow;
       ctx.fillRect(x - r * 3, y - r * 3, r * 6, r * 6);
-      ctx.fillStyle = '#fff6d5';
+      ctx.globalAlpha = 1;
+      // The dark part of the moon, just faintly there.
+      ctx.fillStyle = 'rgba(190,200,235,0.16)';
       ctx.beginPath();
       ctx.arc(x, y, r, 0, TAU);
       ctx.fill();
+      // The lit part: half the moon, plus or minus an oval.
+      const k = Math.cos(phase * TAU); // 1 new, 0 half, -1 full
+      const side = phase < 0.5 ? 1 : -1; // growing: lit on the right; shrinking: on the left
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, r, -Math.PI / 2, Math.PI / 2, side < 0);
+      if (k > 0) {
+        // A crescent: the half, minus an oval.
+        ctx.ellipse(x, y, r * k, r, 0, Math.PI / 2, -Math.PI / 2, side > 0);
+      } else {
+        // More than half: the half, plus an oval on the other side.
+        ctx.ellipse(x, y, r * -k, r, 0, Math.PI / 2, -Math.PI / 2, side < 0);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#fff6d5';
+      ctx.fill();
+      ctx.clip();
       ctx.fillStyle = 'rgba(220,210,170,0.6)';
       for (const [dx, dy, rr] of [[-0.3, -0.2, 0.18], [0.25, 0.25, 0.14], [0.1, -0.35, 0.1]]) {
         ctx.beginPath();
         ctx.arc(x + dx * r, y + dy * r, rr * r, 0, TAU);
         ctx.fill();
       }
+      ctx.restore();
+      moonSpot = { x, y, r };
+    } else {
+      moonSpot = null;
     }
 
     for (const cl of clouds) drawCloud(cl);
@@ -2316,8 +2439,13 @@
     // Trees and mushrooms in the grass, back to front.
     const things = trees.map((t) => ({ y: treeBase(t), t }));
     for (const m of mushrooms) if (m.host == null) things.push({ y: groundMY(m), m });
+    for (const sm of snowmen) things.push({ y: snowmanBase(sm), sm });
     things.sort((a, b) => a.y - b.y);
     for (const it of things) {
+      if (it.sm) {
+        drawSnowmanAt(it.sm);
+        continue;
+      }
       if (it.m) {
         paintMushroom(it.m, 0);
         continue;
@@ -2403,6 +2531,7 @@
     updateShootingStars(dt);
     for (const a of animals) updateAnimal(a, dt);
     updateMushrooms(dt);
+    updateSnowmen(dt);
     animals = animals.filter((a) => !a.gone && !(a.leaving && a.st === 'out'));
     updateParticles(dt);
     if ((clockSaveT -= dt) <= 0) {
@@ -2580,11 +2709,16 @@
       press = { id: ev.pointerId, x, y, star };
       return;
     }
+    if (moonSpot && look.mode === 'off' && Math.hypot(x - moonSpot.x, y - moonSpot.y) < moonSpot.r + 14) {
+      press = { id: ev.pointerId, x, y, moon: true };
+      return;
+    }
     const w = toWorld(x, y);
     const a = hitAnimal(w.x, w.y);
     const mush = a ? null : hitMushroom(w.x, w.y);
-    const tree = a || mush ? null : hitTree(w.x, w.y);
-    press = { id: ev.pointerId, x, y, wx: w.x, wy: w.y, animal: a, mush, tree, dragging: false };
+    const snowman = a || mush ? null : hitSnowman(w.x, w.y);
+    const tree = a || mush || snowman ? null : hitTree(w.x, w.y);
+    press = { id: ev.pointerId, x, y, wx: w.x, wy: w.y, animal: a, mush, snowman, tree, dragging: false };
   });
 
   canvas.addEventListener('pointermove', (ev) => {
@@ -2597,7 +2731,7 @@
       zoomAround((pinch.z * pi.d) / pinch.d, pi.x, pi.y, pinch.w);
       return;
     }
-    if (!press || ev.pointerId !== press.id || press.star) return;
+    if (!press || ev.pointerId !== press.id || press.star || press.moon) return;
     if (look.mode === 'on') {
       // Dragging while looking through the binoculars moves the view.
       const y = ev.clientY - r.top;
@@ -2645,6 +2779,15 @@
       if (shooting.includes(p.star)) makeWish(p.star);
       return;
     }
+    if (p.moon) {
+      // Tap the moon to see its next shape.
+      state.moon++;
+      const [icon, name] = MOON_NAMES[Math.round(moonPhase() * 8) % 8];
+      note(icon + ' ' + name, 2200);
+      Sound.moon();
+      save();
+      return;
+    }
     if (look.mode === 'pick') {
       // Look at the tapped tree, or the nearest one.
       let t = p.tree;
@@ -2668,6 +2811,7 @@
     }
     if (p.animal) hello(p.animal);
     else if (p.mush) boing(p.mush);
+    else if (p.snowman) tapSnowman(p.snowman);
     else if (p.tree) rustle(p.tree);
     else {
       butterfly(p.wx, p.wy);
