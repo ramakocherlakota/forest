@@ -1055,8 +1055,7 @@
   // ---------- binoculars ----------
 
   // mode: 'off', 'pick' (waiting for a tree to be tapped), 'on' or 'closing'.
-  const look = { mode: 'off', tree: null, e: 0, z: 1, tx: 0, ty: 0, zoomLandReady: false };
-  const landZoom = document.createElement('canvas');
+  const look = { mode: 'off', tree: null, e: 0, z: 1, tx: 0, ty: 0 };
   const maskLayer = document.createElement('canvas');
 
   function viewParams() {
@@ -1113,20 +1112,6 @@
     g.globalCompositeOperation = 'source-over';
   }
 
-  function buildLandZoom() {
-    look.zoomLandReady = false;
-    if (look.mode !== 'on') return;
-    landZoom.width = Math.round(W * DPR);
-    landZoom.height = Math.round(H * DPR);
-    const g = landZoom.getContext('2d');
-    const saveE = look.e;
-    look.e = 1;
-    setView(g);
-    look.e = saveE;
-    drawLand(g);
-    look.zoomLandReady = true;
-  }
-
   function setLookButton() {
     const b = $('binos');
     const on = look.mode === 'on' || look.mode === 'pick';
@@ -1166,17 +1151,25 @@
     const h = treeH(t);
     const z = clamp((lensGeom().ry * 1.75) / h, 1.5, 3.4);
     look.z = z;
-    const hw = W / (2 * z);
-    const hh = H / (2 * z);
-    look.tx = clamp(treeX(t), hw, W - hw);
-    look.ty = clamp(treeBase(t) - h * (t.shape === 'bush' ? 0.45 : 0.42), hh, H - hh);
+    look.tx = treeX(t);
+    look.ty = treeBase(t) - h * (t.shape === 'bush' ? 0.45 : 0.42);
+    clampLook();
+  }
+
+  /** Keep the binocular view inside the forest. */
+  function clampLook() {
+    const hw = W / (2 * look.z);
+    const hh = H / (2 * look.z);
+    look.tx = clamp(look.tx, hw, W - hw);
+    look.ty = clamp(look.ty, hh, H - hh);
   }
 
   function lookAt(t) {
     look.mode = 'on';
     look.tree = t.id;
     aimAt(t);
-    buildLandZoom();
+    clearTimeout(noteTimer);
+    $('note').classList.remove('show');
     setLookButton();
     Sound.look();
 
@@ -1441,10 +1434,7 @@
     lg.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawLand(lg);
     buildMask();
-    if (look.mode === 'on' && treeById(look.tree)) {
-      aimAt(treeById(look.tree));
-      buildLandZoom();
-    }
+    if (look.mode === 'on' && treeById(look.tree)) aimAt(treeById(look.tree));
 
     // Moving things in the sky.
     buildSkyThings(rnd);
@@ -1792,11 +1782,10 @@
     ctx.clearRect(0, 0, worldLayer.width, worldLayer.height);
     if (look.e <= 0) {
       ctx.drawImage(landLayer, 0, 0);
-    } else if (look.e >= 1 && look.zoomLandReady) {
-      ctx.drawImage(landZoom, 0, 0);
     } else {
+      // Zoomed in: draw the ground fresh so it stays crisp (it is quick).
       setView(ctx);
-      ctx.drawImage(landLayer, 0, 0, W, H);
+      drawLand(ctx);
     }
     setView(ctx);
     // Ground animals live just behind the trees, so they can hide.
@@ -1989,9 +1978,26 @@
   });
 
   canvas.addEventListener('pointermove', (ev) => {
-    if (!press || ev.pointerId !== press.id || !press.tree || look.mode !== 'off') return;
+    if (!press || ev.pointerId !== press.id || press.star) return;
     const r = canvas.getBoundingClientRect();
     const x = ev.clientX - r.left;
+    if (look.mode === 'on') {
+      // Dragging while looking through the binoculars moves the view.
+      const y = ev.clientY - r.top;
+      if (!press.panning && Math.hypot(x - press.x, y - press.y) < 8) return;
+      if (!press.panning) {
+        press.panning = true;
+        press.lx = x;
+        press.ly = y;
+      }
+      look.tx -= (x - press.lx) / look.z;
+      look.ty -= (y - press.ly) / look.z;
+      press.lx = x;
+      press.ly = y;
+      clampLook();
+      return;
+    }
+    if (!press.tree || look.mode !== 'off') return;
     if (!press.dragging && Math.abs(x - press.x) < 8) return;
     if (!press.dragging) {
       press.dragging = true;
@@ -2004,6 +2010,7 @@
     if (!press || ev.pointerId !== press.id) return;
     const p = press;
     press = null;
+    if (p.panning) return;
     if (p.dragging) {
       save();
       return;
