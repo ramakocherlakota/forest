@@ -1,0 +1,816 @@
+/*
+ * Forest drawing: trees and animals.
+ *
+ * Trees are drawn in "tree units": the tree is 1 unit tall with its base at
+ * (0, 0) and y growing downwards, so the top of a tree is near y = -1.
+ *
+ * Animals are drawn in "animal units": feet on the ground at (0, 0), facing
+ * right, about 1 unit tall. The app scales and flips them.
+ */
+(function (global) {
+  'use strict';
+
+  const TAU = Math.PI * 2;
+
+  // ---------- helpers ----------
+
+  function hexToRgb(hex) {
+    let h = String(hex).replace('#', '');
+    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+    const n = parseInt(h, 16) || 0;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  /** Lighter (amt > 0) or darker (amt < 0) version of a color. */
+  function shade(hex, amt) {
+    const [r, g, b] = hexToRgb(hex);
+    const f = (c) => Math.round(amt < 0 ? c * (1 + amt) : c + (255 - c) * amt);
+    return `rgb(${f(r)},${f(g)},${f(b)})`;
+  }
+
+  function seededRandom(seed) {
+    let a = seed | 0;
+    return function () {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function ell(ctx, x, y, rx, ry, rot, fill, line) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, Math.abs(rx), Math.abs(ry), rot || 0, 0, TAU);
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (line) {
+      ctx.strokeStyle = line;
+      ctx.stroke();
+    }
+  }
+
+  function circ(ctx, x, y, r, fill, line) {
+    ell(ctx, x, y, r, r, 0, fill, line);
+  }
+
+  function poly(ctx, pts, fill, line) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0], pts[1]);
+    for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+    ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (line) {
+      ctx.strokeStyle = line;
+      ctx.stroke();
+    }
+  }
+
+  function heart(ctx, x, y, r, color) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + r * 0.9);
+    ctx.bezierCurveTo(x - r * 1.6, y - r * 0.2, x - r * 0.6, y - r * 1.4, x, y - r * 0.5);
+    ctx.bezierCurveTo(x + r * 0.6, y - r * 1.4, x + r * 1.6, y - r * 0.2, x, y + r * 0.9);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  // ---------- trees ----------
+
+  const TREE_SHAPES = [
+    { id: 'pine', label: 'Pine' },
+    { id: 'round', label: 'Round' },
+    { id: 'birch', label: 'Birch' },
+    { id: 'tall', label: 'Tall' },
+    { id: 'blossom', label: 'Blossom' },
+    { id: 'bush', label: 'Bush' },
+  ];
+
+  const TRUNK = '#8b5e3c';
+  const TREE_LINE = 'rgba(40,30,20,0.28)';
+
+  // How wide the trunk is at its narrowest (animals can hide behind this).
+  const TRUNK_HALF = { pine: 0.05, round: 0.045, birch: 0.033, tall: 0.035, blossom: 0.045, bush: 0.12 };
+
+  // Places a bird can sit, in tree units.
+  const PERCHES = {
+    pine: [[0, -1.0], [0.27, -0.3], [-0.2, -0.49]],
+    round: [[0, -0.97], [0.21, -0.44]],
+    birch: [[0, -1.02], [-0.16, -0.47]],
+    tall: [[0, -1.0]],
+    blossom: [[0, -0.95], [-0.21, -0.43]],
+    bush: [[0.02, -0.97], [-0.4, -0.65]],
+  };
+
+  const PINE_TIERS = [0, 1, 2, 3].map((i) => ({ b: 0.1 + i * 0.19, t: 0.1 + i * 0.19 + 0.36, w: 0.36 - i * 0.075 }));
+  const ROUND_BLOBS = [
+    [0, -0.7, 0.27],
+    [-0.2, -0.58, 0.19],
+    [0.2, -0.58, 0.19],
+    [-0.13, -0.83, 0.17],
+    [0.14, -0.83, 0.17],
+  ];
+
+  /** Half-width of what the tree hides, at a height (0 = ground, 1 = top). */
+  function coverHalf(shape, up) {
+    const fromCircles = (blobs) => {
+      let best = 0;
+      for (const [cx, cy, r] of blobs) {
+        const dy = -cy - up;
+        if (Math.abs(dy) < r) best = Math.max(best, Math.abs(cx) + Math.sqrt(r * r - dy * dy));
+      }
+      return best;
+    };
+    switch (shape) {
+      case 'pine': {
+        let best = up < 0.14 ? 0.05 : 0;
+        for (const t of PINE_TIERS) {
+          if (up >= t.b - 0.02 && up <= t.t) best = Math.max(best, (t.w * (t.t - up)) / (t.t - t.b));
+        }
+        return best;
+      }
+      case 'round':
+      case 'blossom': {
+        const trunk = up < 0.46 ? 0.07 - (0.025 * up) / 0.45 : 0;
+        return Math.max(trunk, fromCircles(ROUND_BLOBS));
+      }
+      case 'birch': {
+        const trunk = up < 0.66 ? 0.04 - (0.01 * up) / 0.66 : 0;
+        const dy = (up - 0.74) / 0.3;
+        return Math.max(trunk, Math.abs(dy) < 1 ? 0.25 * Math.sqrt(1 - dy * dy) : 0);
+      }
+      case 'tall': {
+        if (up < 0.08) return 0.035;
+        const k = (up - 0.06) / 0.94;
+        return k > 0 && k < 1 ? 0.17 * Math.pow(Math.sin(Math.PI * Math.pow(k, 0.85)), 0.8) : 0;
+      }
+      case 'bush': {
+        if (up < 0.35) return 0.72;
+        const dy = (up - 0.35) / 0.65;
+        return dy < 1 ? 0.72 * Math.sqrt(1 - dy * dy) : 0;
+      }
+      default:
+        return 0.05;
+    }
+  }
+
+  function leafDots(ctx, rnd, n, x, y, rx, ry, color, r) {
+    ctx.fillStyle = color;
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * TAU;
+      const d = Math.sqrt(rnd());
+      ctx.beginPath();
+      ctx.ellipse(x + Math.cos(a) * d * rx, y + Math.sin(a) * d * ry, r, r * 0.65, rnd() * TAU, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  function blobs(ctx, list, fill, grow, dy) {
+    ctx.beginPath();
+    for (const [x, y, r] of list) {
+      ctx.moveTo(x + r + grow, y + (dy || 0));
+      ctx.arc(x, y + (dy || 0), r + grow, 0, TAU);
+    }
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+
+  function trunkPath(ctx, bottomHalf, topHalf, top, bend) {
+    ctx.beginPath();
+    ctx.moveTo(-bottomHalf - 0.03, 0);
+    ctx.quadraticCurveTo(-bottomHalf, -0.03, -bottomHalf + 0.005, -0.08);
+    ctx.quadraticCurveTo(-topHalf + bend, top * 0.6, -topHalf + bend, top);
+    ctx.lineTo(topHalf + bend, top);
+    ctx.quadraticCurveTo(topHalf + bend, top * 0.6, bottomHalf - 0.005, -0.08);
+    ctx.quadraticCurveTo(bottomHalf, -0.03, bottomHalf + 0.03, 0);
+    ctx.closePath();
+  }
+
+  function barkLines(ctx, rnd, top, half) {
+    ctx.strokeStyle = 'rgba(60,35,20,0.35)';
+    ctx.lineWidth = 0.008;
+    for (let i = 0; i < 4; i++) {
+      const x = (rnd() - 0.5) * half * 1.2;
+      const y0 = -0.05 - rnd() * (-top - 0.1);
+      ctx.beginPath();
+      ctx.moveTo(x, y0);
+      ctx.quadraticCurveTo(x + 0.008, y0 - 0.04, x - 0.004, y0 - 0.08);
+      ctx.stroke();
+    }
+  }
+
+  function roundCanopy(ctx, tree, rnd) {
+    const c = tree.color;
+    blobs(ctx, ROUND_BLOBS, shade(c, -0.3), 0.012, 0.015);
+    blobs(ctx, ROUND_BLOBS, c, 0);
+    // A soft light side.
+    ctx.save();
+    blobs(ctx, ROUND_BLOBS, 'rgba(0,0,0,0)', 0);
+    ctx.clip();
+    ctx.fillStyle = shade(c, 0.18);
+    ctx.beginPath();
+    ctx.arc(-0.12, -0.86, 0.22, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = shade(c, -0.12);
+    ctx.beginPath();
+    ctx.arc(0.16, -0.42, 0.24, 0, TAU);
+    ctx.fill();
+    leafDots(ctx, rnd, 26, 0, -0.68, 0.36, 0.28, shade(c, 0.28), 0.018);
+    leafDots(ctx, rnd, 18, 0.04, -0.62, 0.36, 0.26, shade(c, -0.22), 0.016);
+    ctx.restore();
+  }
+
+  function flower(ctx, x, y, r, petal, middle) {
+    ctx.fillStyle = petal;
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * TAU;
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6, r * 0.5, 0, TAU);
+      ctx.fill();
+    }
+    ctx.fillStyle = middle;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.35, 0, TAU);
+    ctx.fill();
+  }
+
+  /** Draw a tree with its base at (0, 0), 1 unit tall. */
+  function drawTreeUnits(ctx, tree) {
+    const rnd = seededRandom(tree.seed || 1);
+    const c = tree.color;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 0.012;
+
+    switch (tree.shape) {
+      case 'pine': {
+        ctx.fillStyle = TRUNK;
+        trunkPath(ctx, 0.055, 0.05, -0.16, 0);
+        ctx.fill();
+        ctx.strokeStyle = TREE_LINE;
+        ctx.stroke();
+        for (const t of PINE_TIERS) {
+          const yb = -t.b;
+          const yt = -t.t;
+          const path = () => {
+            ctx.beginPath();
+            ctx.moveTo(0, yt);
+            ctx.quadraticCurveTo(t.w * 0.35, yt + (yb - yt) * 0.55, t.w, yb);
+            // Soft scalloped bottom edge.
+            const n = 4;
+            for (let i = 0; i < n; i++) {
+              const x0 = t.w - (2 * t.w * i) / n;
+              const x1 = t.w - (2 * t.w * (i + 1)) / n;
+              ctx.quadraticCurveTo((x0 + x1) / 2, yb + 0.045, x1, yb);
+            }
+            ctx.quadraticCurveTo(-t.w * 0.35, yt + (yb - yt) * 0.55, 0, yt);
+            ctx.closePath();
+          };
+          path();
+          const g = ctx.createLinearGradient(-t.w, 0, t.w, 0);
+          g.addColorStop(0, shade(c, 0.15));
+          g.addColorStop(0.55, c);
+          g.addColorStop(1, shade(c, -0.25));
+          ctx.fillStyle = g;
+          ctx.fill();
+          ctx.strokeStyle = TREE_LINE;
+          ctx.stroke();
+          // Little needle strokes.
+          ctx.save();
+          path();
+          ctx.clip();
+          ctx.strokeStyle = shade(c, -0.3);
+          ctx.lineWidth = 0.008;
+          for (let i = 0; i < 7; i++) {
+            const x = (rnd() - 0.5) * t.w * 1.4;
+            const y = yb - rnd() * (yb - yt) * 0.5;
+            ctx.beginPath();
+            ctx.moveTo(x, y - 0.04);
+            ctx.lineTo(x + 0.012, y);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+        break;
+      }
+
+      case 'round':
+      case 'blossom': {
+        const blossom = tree.shape === 'blossom';
+        ctx.fillStyle = blossom ? '#7a5240' : TRUNK;
+        trunkPath(ctx, 0.07, 0.045, -0.6, blossom ? 0.015 : 0);
+        ctx.fill();
+        ctx.strokeStyle = TREE_LINE;
+        ctx.stroke();
+        barkLines(ctx, rnd, -0.45, 0.1);
+        // A branch for birds to sit on.
+        const bx = blossom ? -1 : 1;
+        ctx.strokeStyle = blossom ? '#7a5240' : TRUNK;
+        ctx.lineWidth = 0.03;
+        ctx.beginPath();
+        ctx.moveTo(0.02 * bx, -0.36);
+        ctx.quadraticCurveTo(0.12 * bx, -0.4, 0.24 * bx, -0.435);
+        ctx.stroke();
+        circ(ctx, 0.25 * bx, -0.45, 0.03, c);
+        ctx.lineWidth = 0.012;
+        roundCanopy(ctx, tree, rnd);
+        if (blossom) {
+          const petal = shade(c, 0.55);
+          for (let i = 0; i < 26; i++) {
+            const a = rnd() * TAU;
+            const d = Math.sqrt(rnd());
+            flower(ctx, Math.cos(a) * d * 0.33, -0.68 + Math.sin(a) * d * 0.26, 0.03, petal, '#ffd166');
+          }
+        }
+        break;
+      }
+
+      case 'birch': {
+        // White trunk with dark marks.
+        ctx.fillStyle = '#f4f1ea';
+        trunkPath(ctx, 0.045, 0.032, -0.82, 0);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(60,50,40,0.35)';
+        ctx.stroke();
+        ctx.fillStyle = '#3d3a36';
+        for (let i = 0; i < 9; i++) {
+          const y = -0.06 - rnd() * 0.6;
+          const x = (rnd() - 0.5) * 0.05;
+          ctx.beginPath();
+          ctx.ellipse(x, y, 0.012 + rnd() * 0.012, 0.0045, 0, 0, TAU);
+          ctx.fill();
+        }
+        ctx.strokeStyle = '#d9d2c4';
+        ctx.lineWidth = 0.018;
+        ctx.beginPath();
+        ctx.moveTo(-0.01, -0.42);
+        ctx.quadraticCurveTo(-0.09, -0.45, -0.17, -0.46);
+        ctx.stroke();
+        ctx.lineWidth = 0.012;
+        // Light, airy leaves.
+        const blobList = [];
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * TAU + rnd() * 0.3;
+          blobList.push([Math.cos(a) * 0.15, -0.74 + Math.sin(a) * 0.19, 0.09 + rnd() * 0.03]);
+        }
+        blobList.push([0, -0.74, 0.17]);
+        blobs(ctx, blobList, shade(c, -0.25), 0.01, 0.012);
+        blobs(ctx, blobList, c, 0);
+        ctx.save();
+        blobs(ctx, blobList, 'rgba(0,0,0,0)', 0);
+        ctx.clip();
+        leafDots(ctx, rnd, 30, 0, -0.74, 0.26, 0.31, shade(c, 0.3), 0.02);
+        leafDots(ctx, rnd, 16, 0.05, -0.7, 0.26, 0.3, shade(c, -0.2), 0.018);
+        ctx.restore();
+        break;
+      }
+
+      case 'tall': {
+        ctx.fillStyle = TRUNK;
+        trunkPath(ctx, 0.04, 0.035, -0.12, 0);
+        ctx.fill();
+        ctx.strokeStyle = TREE_LINE;
+        ctx.stroke();
+        const path = () => {
+          ctx.beginPath();
+          ctx.moveTo(0, -1);
+          ctx.bezierCurveTo(0.1, -0.85, 0.2, -0.55, 0.17, -0.3);
+          ctx.bezierCurveTo(0.15, -0.12, 0.06, -0.06, 0, -0.06);
+          ctx.bezierCurveTo(-0.06, -0.06, -0.15, -0.12, -0.17, -0.3);
+          ctx.bezierCurveTo(-0.2, -0.55, -0.1, -0.85, 0, -1);
+          ctx.closePath();
+        };
+        path();
+        const g = ctx.createLinearGradient(-0.17, 0, 0.17, 0);
+        g.addColorStop(0, shade(c, 0.18));
+        g.addColorStop(0.5, c);
+        g.addColorStop(1, shade(c, -0.28));
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.strokeStyle = TREE_LINE;
+        ctx.stroke();
+        ctx.save();
+        path();
+        ctx.clip();
+        ctx.strokeStyle = shade(c, -0.25);
+        ctx.lineWidth = 0.01;
+        for (let i = 0; i < 9; i++) {
+          const y = -0.15 - i * 0.085;
+          ctx.beginPath();
+          ctx.moveTo(-0.12, y);
+          ctx.quadraticCurveTo(0, y + 0.04, 0.12, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+        break;
+      }
+
+      case 'bush': {
+        const list = [
+          [-0.42, -0.3, 0.3],
+          [0.42, -0.3, 0.3],
+          [-0.22, -0.52, 0.34],
+          [0.2, -0.55, 0.36],
+          [0, -0.3, 0.32],
+        ];
+        blobs(ctx, list, shade(c, -0.3), 0.012, 0.012);
+        blobs(ctx, list, c, 0);
+        ctx.save();
+        blobs(ctx, list, 'rgba(0,0,0,0)', 0);
+        ctx.clip();
+        ctx.fillStyle = shade(c, -0.15);
+        ctx.fillRect(-1, -0.14, 2, 0.2);
+        leafDots(ctx, rnd, 30, 0, -0.45, 0.65, 0.4, shade(c, 0.28), 0.035);
+        ctx.restore();
+        // Berries.
+        for (let i = 0; i < 9; i++) {
+          const x = (rnd() - 0.5) * 1.1;
+          const y = -0.2 - rnd() * 0.55;
+          if (coverHalf('bush', -y) < Math.abs(x) + 0.05) continue;
+          circ(ctx, x, y, 0.04, '#e63946');
+          circ(ctx, x - 0.012, y - 0.012, 0.012, 'rgba(255,255,255,0.7)');
+        }
+        break;
+      }
+    }
+  }
+
+  // ---------- animals ----------
+
+  const OUT = 'rgba(40,25,20,0.35)';
+
+  // Metrics in animal units: nose (front), tail end (back), top, head centre.
+  const ANIMALS = {
+    fox: { label: 'Fox', main: '#e8833a', light: '#fff3e0', front: 0.62, back: -0.86, top: 1.0, head: [0.3, -0.6, 0.19], scale: 1 },
+    bunny: { label: 'Bunny', main: '#c8a98a', light: '#fff8ef', front: 0.37, back: -0.36, top: 1.0, head: [0.18, -0.5, 0.17], scale: 0.8, hops: true },
+    deer: { label: 'Deer', main: '#b0703a', light: '#fff2df', front: 0.52, back: -0.4, top: 1.1, head: [0.31, -0.92, 0.13], scale: 1.25 },
+    squirrel: { label: 'Squirrel', main: '#c0632b', light: '#fbe3c8', front: 0.29, back: -0.5, top: 0.88, head: [0.12, -0.5, 0.14], scale: 0.75, hops: true },
+    hedgehog: { label: 'Hedgehog', main: '#7a5a42', light: '#f2d6b3', front: 0.42, back: -0.4, top: 0.44, head: [0.24, -0.17, 0.13], scale: 0.75 },
+    raccoon: { label: 'Raccoon', main: '#8d8f96', light: '#eeeef0', front: 0.5, back: -0.66, top: 0.8, head: [0.25, -0.55, 0.18], scale: 0.95 },
+    bear: { label: 'Bear cub', main: '#8b5a3c', light: '#e8c7a0', front: 0.53, back: -0.4, top: 0.87, head: [0.25, -0.6, 0.2], scale: 1.1 },
+    bird: { label: 'Bird', main: '#4d96ff', light: '#ffc89a', front: 0.38, back: -0.5, top: 0.66, head: [0.15, -0.5, 0.15], scale: 0.55, flies: true },
+    owl: { label: 'Owl', main: '#9c7a5b', light: '#f1e3cf', front: 0.32, back: -0.32, top: 0.92, head: [0, -0.62, 0.2], scale: 0.72, flies: true },
+  };
+
+  function colorsOf(a) {
+    const k = ANIMALS[a.kind] || ANIMALS.fox;
+    const main = a.color && a.color !== 'natural' ? a.color : k.main;
+    const light = a.color && a.color !== 'natural' ? shade(main, 0.72) : k.light;
+    return { main, light, dark: shade(main, -0.55), mid: shade(main, -0.2) };
+  }
+
+  function eye(ctx, x, y, r, blink) {
+    if (blink) {
+      ctx.beginPath();
+      ctx.arc(x, y - r * 0.2, r, 0.2, Math.PI - 0.2);
+      ctx.strokeStyle = '#2b1d16';
+      ctx.lineWidth = r * 0.45;
+      ctx.stroke();
+      return;
+    }
+    circ(ctx, x, y, r, '#2b1d16');
+    circ(ctx, x + r * 0.3, y - r * 0.35, r * 0.38, '#ffffff');
+  }
+
+  function blush(ctx, x, y, r) {
+    ell(ctx, x, y, r, r * 0.6, 0, 'rgba(255,120,140,0.35)');
+  }
+
+  function leg(ctx, x, y, len, ang, w, color) {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.sin(ang) * len, y + Math.cos(ang) * len);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.lineWidth = 0.02;
+  }
+
+  /** Swing angles for front and back legs. */
+  function swing(p) {
+    if (p.ph == null) return [0, 0, 0, 0];
+    const s = Math.sin(p.ph);
+    return [s * 0.65, -s * 0.65, -s * 0.6, s * 0.6];
+  }
+
+  function withHead(ctx, k, p, fn) {
+    ctx.save();
+    const [hx, hy] = k.head;
+    ctx.translate(hx - 0.08, hy + 0.12);
+    ctx.rotate(p.tilt || 0);
+    ctx.translate(-(hx - 0.08), -(hy + 0.12));
+    fn();
+    ctx.restore();
+  }
+
+  const DRAW = {
+    fox(ctx, c, p, k) {
+      const [f1, f2, b1, b2] = swing(p);
+      // Tail.
+      ctx.save();
+      ctx.translate(-0.3, -0.36);
+      ctx.rotate(Math.sin((p.t || 0) * 2.2) * 0.12 + (p.ph != null ? 0.25 : 0));
+      ell(ctx, -0.24, -0.1, 0.28, 0.13, 0.45, c.main, OUT);
+      ell(ctx, -0.45, -0.2, 0.1, 0.08, 0.45, c.light);
+      ctx.restore();
+      leg(ctx, -0.22, -0.22, 0.2, b1, 0.075, c.dark);
+      leg(ctx, 0.12, -0.22, 0.2, f1, 0.075, c.dark);
+      ell(ctx, -0.05, -0.34, 0.31, 0.17, 0, c.main, OUT);
+      leg(ctx, -0.14, -0.22, 0.2, b2, 0.08, shade(c.main, -0.45));
+      leg(ctx, 0.2, -0.22, 0.2, f2, 0.08, shade(c.main, -0.45));
+      ell(ctx, 0.18, -0.36, 0.1, 0.12, 0, c.light);
+      withHead(ctx, k, p, () => {
+        poly(ctx, [0.18, -0.74, 0.16, -0.98, 0.31, -0.79], c.main, OUT);
+        poly(ctx, [0.33, -0.77, 0.4, -0.99, 0.46, -0.74], c.main, OUT);
+        poly(ctx, [0.2, -0.77, 0.185, -0.9, 0.27, -0.79], c.dark);
+        poly(ctx, [0.37, -0.78, 0.405, -0.9, 0.43, -0.76], c.dark);
+        circ(ctx, 0.3, -0.6, 0.19, c.main, OUT);
+        ctx.beginPath();
+        ctx.moveTo(0.33, -0.66);
+        ctx.quadraticCurveTo(0.5, -0.64, 0.6, -0.57);
+        ctx.quadraticCurveTo(0.5, -0.47, 0.3, -0.48);
+        ctx.closePath();
+        ctx.fillStyle = c.light;
+        ctx.fill();
+        circ(ctx, 0.59, -0.575, 0.035, '#2b1d16');
+        eye(ctx, 0.37, -0.65, 0.035, p.blink);
+        blush(ctx, 0.3, -0.54, 0.05);
+      });
+    },
+
+    bunny(ctx, c, p, k) {
+      circ(ctx, -0.26, -0.3, 0.085, c.light, OUT);
+      ell(ctx, -0.1, -0.05, 0.15, 0.055, 0, c.main, OUT);
+      ell(ctx, -0.04, -0.25, 0.24, 0.2, 0, c.main, OUT);
+      ell(ctx, 0.06, -0.2, 0.1, 0.12, 0, c.light);
+      ell(ctx, 0.13, -0.05, 0.07, 0.045, 0, c.main, OUT);
+      withHead(ctx, k, p, () => {
+        const wig = Math.sin((p.t || 0) * 3) * 0.05;
+        ell(ctx, 0.09, -0.8, 0.055, 0.19, -0.25 + wig, c.main, OUT);
+        ell(ctx, 0.09, -0.79, 0.025, 0.13, -0.25 + wig, '#ffc2d1');
+        ell(ctx, 0.21, -0.81, 0.055, 0.19, 0.15 - wig, c.main, OUT);
+        ell(ctx, 0.21, -0.8, 0.025, 0.13, 0.15 - wig, '#ffc2d1');
+        circ(ctx, 0.18, -0.5, 0.17, c.main, OUT);
+        ell(ctx, 0.29, -0.45, 0.07, 0.05, 0, c.light);
+        circ(ctx, 0.34, -0.48, 0.024, '#ff8fab');
+        eye(ctx, 0.24, -0.54, 0.033, p.blink);
+        blush(ctx, 0.17, -0.45, 0.045);
+      });
+    },
+
+    deer(ctx, c, p, k) {
+      const [f1, f2, b1, b2] = swing(p);
+      const far = shade(c.main, -0.3);
+      leg(ctx, -0.2, -0.5, 0.48, b1 * 0.7, 0.055, far);
+      leg(ctx, 0.15, -0.5, 0.48, f1 * 0.7, 0.055, far);
+      ell(ctx, -0.36, -0.62, 0.05, 0.075, -0.6, c.light, OUT);
+      ell(ctx, -0.05, -0.56, 0.31, 0.15, 0, c.main, OUT);
+      for (const [x, y] of [[-0.2, -0.62], [-0.07, -0.65], [0.06, -0.62], [-0.14, -0.54], [0.0, -0.55], [-0.26, -0.55]]) {
+        circ(ctx, x, y, 0.024, c.light);
+      }
+      leg(ctx, -0.13, -0.5, 0.48, b2 * 0.7, 0.06, c.mid);
+      leg(ctx, 0.21, -0.5, 0.48, f2 * 0.7, 0.06, c.mid);
+      withHead(ctx, k, p, () => {
+        poly(ctx, [0.08, -0.6, 0.22, -0.92, 0.36, -0.86, 0.25, -0.55], c.main);
+        ell(ctx, 0.2, -1.0, 0.1, 0.04, -0.5, c.main, OUT);
+        ell(ctx, 0.2, -1.0, 0.06, 0.02, -0.5, c.light);
+        ell(ctx, 0.36, -1.04, 0.1, 0.04, -1.25, c.main, OUT);
+        ell(ctx, 0.36, -1.04, 0.06, 0.02, -1.25, c.light);
+        ell(ctx, 0.31, -0.92, 0.13, 0.11, 0, c.main, OUT);
+        ell(ctx, 0.42, -0.88, 0.085, 0.06, 0.1, shade(c.main, 0.25));
+        circ(ctx, 0.5, -0.895, 0.026, '#2b1d16');
+        eye(ctx, 0.34, -0.95, 0.03, p.blink);
+        blush(ctx, 0.31, -0.87, 0.04);
+      });
+    },
+
+    squirrel(ctx, c, p, k) {
+      ctx.save();
+      ctx.translate(-0.15, -0.15);
+      ctx.rotate(Math.sin((p.t || 0) * 2.5) * 0.08);
+      ctx.translate(0.15, 0.15);
+      ctx.lineWidth = 0.02;
+      ell(ctx, -0.27, -0.33, 0.14, 0.22, 0.35, c.main, OUT);
+      ell(ctx, -0.33, -0.6, 0.17, 0.17, 0, c.main, OUT);
+      ell(ctx, -0.2, -0.75, 0.12, 0.1, 0.3, c.main);
+      ell(ctx, -0.31, -0.58, 0.09, 0.1, 0, shade(c.main, 0.2));
+      ctx.restore();
+      ell(ctx, -0.02, -0.04, 0.13, 0.045, 0, c.main, OUT);
+      ell(ctx, 0.0, -0.25, 0.16, 0.2, 0, c.main, OUT);
+      ell(ctx, 0.06, -0.23, 0.08, 0.14, 0, c.light);
+      // Acorn.
+      circ(ctx, 0.17, -0.27, 0.05, '#b5835a', OUT);
+      ell(ctx, 0.17, -0.31, 0.055, 0.025, 0, '#6b4a2b');
+      ell(ctx, 0.12, -0.27, 0.04, 0.03, 0, c.main);
+      withHead(ctx, k, p, () => {
+        poly(ctx, [0.04, -0.6, 0.03, -0.75, 0.13, -0.63], c.main, OUT);
+        circ(ctx, 0.12, -0.5, 0.14, c.main, OUT);
+        ell(ctx, 0.21, -0.46, 0.07, 0.05, 0, c.light);
+        circ(ctx, 0.26, -0.48, 0.02, '#2b1d16');
+        eye(ctx, 0.17, -0.53, 0.03, p.blink);
+        blush(ctx, 0.12, -0.45, 0.04);
+      });
+    },
+
+    hedgehog(ctx, c, p, k) {
+      const [f1, , b1] = swing(p);
+      leg(ctx, -0.16, -0.06, 0.06, b1, 0.06, c.dark);
+      leg(ctx, 0.14, -0.06, 0.06, f1, 0.06, c.dark);
+      // Spiky back.
+      ctx.beginPath();
+      const n = 13;
+      for (let i = 0; i <= n; i++) {
+        const a = Math.PI + (i / n) * (Math.PI - 0.5);
+        const r = i % 2 ? 0.37 : 0.3;
+        const x = -0.06 + Math.cos(a) * r;
+        const y = -0.1 + Math.sin(a) * r * 0.85;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.lineTo(0.15, -0.04);
+      ctx.lineTo(-0.36, -0.04);
+      ctx.closePath();
+      ctx.fillStyle = c.main;
+      ctx.fill();
+      ctx.strokeStyle = OUT;
+      ctx.stroke();
+      ctx.strokeStyle = shade(c.main, -0.35);
+      ctx.lineWidth = 0.012;
+      for (let i = 0; i < 6; i++) {
+        const a = Math.PI + 0.3 + i * 0.35;
+        ctx.beginPath();
+        ctx.moveTo(-0.06 + Math.cos(a) * 0.12, -0.1 + Math.sin(a) * 0.1);
+        ctx.lineTo(-0.06 + Math.cos(a) * 0.26, -0.1 + Math.sin(a) * 0.22);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 0.02;
+      withHead(ctx, k, p, () => {
+        ctx.beginPath();
+        ctx.moveTo(0.1, -0.3);
+        ctx.quadraticCurveTo(0.3, -0.27, 0.42, -0.14);
+        ctx.quadraticCurveTo(0.3, -0.03, 0.1, -0.04);
+        ctx.closePath();
+        ctx.fillStyle = c.light;
+        ctx.fill();
+        ctx.strokeStyle = OUT;
+        ctx.stroke();
+        circ(ctx, 0.42, -0.145, 0.03, '#2b1d16');
+        eye(ctx, 0.26, -0.19, 0.028, p.blink);
+        blush(ctx, 0.23, -0.12, 0.035);
+      });
+    },
+
+    raccoon(ctx, c, p, k) {
+      const [f1, f2, b1, b2] = swing(p);
+      // Ringed tail.
+      ctx.save();
+      ctx.translate(-0.28, -0.36);
+      ctx.rotate(Math.sin((p.t || 0) * 2) * 0.1);
+      ell(ctx, -0.18, -0.08, 0.22, 0.085, 0.4, c.main, OUT);
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(-0.18, -0.08, 0.22, 0.085, 0.4, 0, TAU);
+      ctx.clip();
+      ctx.rotate(0.4);
+      ctx.fillStyle = c.dark;
+      for (const x of [-0.1, -0.22, -0.34]) ctx.fillRect(x, -0.3, 0.045, 0.6);
+      ctx.restore();
+      ctx.restore();
+      leg(ctx, -0.2, -0.22, 0.2, b1, 0.075, c.dark);
+      leg(ctx, 0.13, -0.22, 0.2, f1, 0.075, c.dark);
+      ell(ctx, -0.04, -0.33, 0.29, 0.17, 0, c.main, OUT);
+      leg(ctx, -0.12, -0.22, 0.2, b2, 0.08, c.dark);
+      leg(ctx, 0.2, -0.22, 0.2, f2, 0.08, c.dark);
+      withHead(ctx, k, p, () => {
+        circ(ctx, 0.15, -0.7, 0.055, c.main, OUT);
+        circ(ctx, 0.15, -0.7, 0.03, c.light);
+        circ(ctx, 0.29, -0.72, 0.055, c.main, OUT);
+        circ(ctx, 0.29, -0.72, 0.03, c.light);
+        circ(ctx, 0.25, -0.55, 0.18, c.main, OUT);
+        ell(ctx, 0.31, -0.62, 0.11, 0.03, 0, c.light);
+        ell(ctx, 0.31, -0.565, 0.13, 0.05, 0, c.dark);
+        ell(ctx, 0.38, -0.49, 0.09, 0.06, 0, c.light);
+        circ(ctx, 0.46, -0.51, 0.028, '#2b1d16');
+        circ(ctx, 0.33, -0.57, 0.04, '#ffffff');
+        eye(ctx, 0.34, -0.57, 0.03, p.blink);
+        blush(ctx, 0.25, -0.47, 0.04);
+      });
+    },
+
+    bear(ctx, c, p, k) {
+      const [f1, f2, b1, b2] = swing(p);
+      circ(ctx, -0.34, -0.4, 0.05, c.main, OUT);
+      leg(ctx, -0.2, -0.22, 0.18, b1, 0.11, c.dark);
+      leg(ctx, 0.14, -0.22, 0.18, f1, 0.11, c.dark);
+      ell(ctx, -0.04, -0.35, 0.31, 0.22, 0, c.main, OUT);
+      leg(ctx, -0.12, -0.22, 0.18, b2, 0.12, c.mid);
+      leg(ctx, 0.22, -0.22, 0.18, f2, 0.12, c.mid);
+      withHead(ctx, k, p, () => {
+        circ(ctx, 0.12, -0.77, 0.07, c.main, OUT);
+        circ(ctx, 0.12, -0.77, 0.04, c.light);
+        circ(ctx, 0.31, -0.8, 0.07, c.main, OUT);
+        circ(ctx, 0.31, -0.8, 0.04, c.light);
+        circ(ctx, 0.25, -0.6, 0.2, c.main, OUT);
+        ell(ctx, 0.4, -0.55, 0.1, 0.075, 0, c.light);
+        ell(ctx, 0.48, -0.58, 0.04, 0.03, 0, '#2b1d16');
+        eye(ctx, 0.31, -0.66, 0.033, p.blink);
+        blush(ctx, 0.27, -0.53, 0.045);
+      });
+    },
+
+    bird(ctx, c, p, k) {
+      const flying = p.flap != null;
+      if (!flying) {
+        leg(ctx, -0.02, -0.14, 0.13, 0, 0.025, '#e09040');
+        leg(ctx, 0.06, -0.14, 0.13, 0, 0.025, '#e09040');
+      }
+      poly(ctx, [-0.2, -0.3, -0.5, -0.22, -0.46, -0.36], shade(c.main, -0.2), OUT);
+      ell(ctx, -0.02, -0.33, 0.25, 0.2, 0, c.main, OUT);
+      ell(ctx, 0.07, -0.27, 0.14, 0.12, 0, c.light);
+      withHead(ctx, k, p, () => {
+        circ(ctx, 0.15, -0.5, 0.15, c.main, OUT);
+        poly(ctx, [0.27, -0.54, 0.39, -0.5, 0.27, -0.46], '#f4a261', OUT);
+        eye(ctx, 0.2, -0.54, 0.032, p.blink);
+        blush(ctx, 0.17, -0.45, 0.035);
+      });
+      // Wing.
+      ctx.save();
+      ctx.translate(0.0, -0.38);
+      ctx.rotate(flying ? -Math.sin(p.flap) * 1.1 - 0.2 : -0.15);
+      ell(ctx, -0.12, 0.0, 0.17, 0.09, 0, shade(c.main, -0.15), OUT);
+      ctx.restore();
+    },
+
+    owl(ctx, c, p, k) {
+      const flying = p.flap != null;
+      // Wings.
+      for (const s of [-1, 1]) {
+        ctx.save();
+        ctx.translate(s * 0.2, -0.55);
+        ctx.rotate(flying ? s * (Math.sin(p.flap) * 0.9 + 0.6) : s * 0.12);
+        ell(ctx, s * 0.04, 0.17, 0.08, 0.22, 0, shade(c.main, -0.2), OUT);
+        ctx.restore();
+      }
+      if (!flying) {
+        for (const x of [-0.08, 0.08]) circ(ctx, x, -0.03, 0.04, '#e09040');
+      }
+      ell(ctx, 0, -0.42, 0.27, 0.36, 0, c.main, OUT);
+      ell(ctx, 0, -0.33, 0.17, 0.24, 0, c.light);
+      ctx.strokeStyle = shade(c.main, -0.1);
+      ctx.lineWidth = 0.015;
+      for (const [x, y] of [[-0.06, -0.38], [0.06, -0.38], [0, -0.3], [-0.07, -0.22], [0.07, -0.22]]) {
+        ctx.beginPath();
+        ctx.moveTo(x - 0.025, y - 0.015);
+        ctx.lineTo(x, y + 0.01);
+        ctx.lineTo(x + 0.025, y - 0.015);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 0.02;
+      withHead(ctx, k, p, () => {
+        poly(ctx, [-0.22, -0.68, -0.25, -0.9, -0.08, -0.76], c.main, OUT);
+        poly(ctx, [0.22, -0.68, 0.25, -0.9, 0.08, -0.76], c.main, OUT);
+        circ(ctx, 0, -0.62, 0.23, c.main);
+        circ(ctx, -0.1, -0.63, 0.105, c.light, OUT);
+        circ(ctx, 0.1, -0.63, 0.105, c.light, OUT);
+        eye(ctx, -0.095, -0.63, 0.06, p.blink);
+        eye(ctx, 0.105, -0.63, 0.06, p.blink);
+        poly(ctx, [-0.03, -0.56, 0.03, -0.56, 0, -0.5], '#f4a261');
+      });
+    },
+  };
+
+  /**
+   * Draw an animal with its feet at (x, y). size = pixels per animal unit.
+   * pose: { facing: 1 | -1, ph: leg phase or null, blink, tilt, flap, t }
+   */
+  function drawAnimal(ctx, a, x, y, size, pose) {
+    const k = ANIMALS[a.kind] || ANIMALS.fox;
+    const p = pose || {};
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size * (p.facing || 1), size);
+    ctx.lineWidth = 0.02;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    DRAW[a.kind] ? DRAW[a.kind](ctx, colorsOf(a), p, k) : DRAW.fox(ctx, colorsOf(a), p, k);
+    ctx.restore();
+  }
+
+  global.Forest = {
+    TREE_SHAPES,
+    TRUNK_HALF,
+    PERCHES,
+    ANIMALS,
+    coverHalf,
+    drawTreeUnits,
+    drawAnimal,
+    heart,
+    shade,
+    seededRandom,
+  };
+})(window);

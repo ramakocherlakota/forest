@@ -1,0 +1,406 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #dff0d8;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #2d3a24;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#sceneWrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+#scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+/* ---------- control panel ---------- */
+
+#panel {
+  flex: 0 0 auto;
+  height: var(--panel-size, 45%);
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: #fbfdf7;
+  padding: 0 14px calc(10px + env(safe-area-inset-bottom));
+  padding-left: calc(14px + env(safe-area-inset-left));
+  padding-right: calc(14px + env(safe-area-inset-right));
+}
+
+body.watching #panel,
+body.watching #divider {
+  display: none;
+}
+
+/* Draggable edge between the forest and the controls. */
+#divider {
+  flex: 0 0 auto;
+  height: 22px;
+  background: #cfe6b8;
+  cursor: row-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#divider span {
+  width: 56px;
+  height: 6px;
+  border-radius: 3px;
+  background: #8bb36a;
+}
+
+#divider:hover span,
+#divider.dragging span {
+  background: #4f8a2b;
+}
+
+body.resizing,
+body.resizing * {
+  cursor: row-resize !important;
+}
+
+body.resizing.side,
+body.resizing.side * {
+  cursor: col-resize !important;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The modes, sample and Add/Remove stay pinned at the top while scrolling. */
+.sticky {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 -14px;
+  padding: 8px 14px 10px;
+  background: #fbfdf7;
+  box-shadow: 0 6px 8px -6px rgba(45, 58, 36, 0.18);
+}
+
+.row.top {
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.modes {
+  display: flex;
+  gap: 6px;
+}
+
+.mode {
+  flex: 1;
+  min-height: 40px;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  background: #eef6e4;
+  border: 2px solid transparent;
+}
+
+.mode.selected {
+  background: #fff;
+  border-color: #2d3a24;
+}
+
+#previewWrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+#preview {
+  display: block;
+  width: 120px;
+  height: 86px;
+  border-radius: 16px;
+  background: linear-gradient(#bfe6f7 0%, #e3f4fb 68%, #8fcf6a 68%, #6fb04f 100%);
+}
+
+/* How many trees or animals there are. */
+#count {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  min-width: 34px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 15px;
+  background: #2d3a24;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 30px;
+  text-align: center;
+  border: 2px solid #fbfdf7;
+}
+
+#count.bump {
+  animation: bump 0.35s ease-out;
+}
+
+.actions {
+  flex: 1;
+  min-width: 0;
+  max-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Press feedback for every button. */
+button {
+  transition: transform 0.08s ease-out, filter 0.08s ease-out;
+}
+
+button:not(:disabled):active,
+button.pressed {
+  transform: scale(0.93);
+  filter: brightness(0.9);
+}
+
+button.bump {
+  animation: bump 0.35s ease-out;
+}
+
+@keyframes bump {
+  0% { transform: scale(0.9); }
+  50% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+
+button:focus-visible {
+  outline: 3px solid #4f8a2b;
+  outline-offset: 2px;
+}
+
+.big {
+  min-height: 36px;
+  padding: 0 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  background: #eef6e4;
+  border: 2px solid #cfe6b8;
+}
+
+.big.primary {
+  background: #ffca3a;
+  border-color: #f0b400;
+}
+
+.hint {
+  margin: 8px 2px 2px;
+  font-size: 13px;
+  color: #5f6b55;
+}
+
+.group {
+  margin-top: 10px;
+}
+
+.group h2 {
+  margin: 0 0 6px 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #45563a;
+}
+
+.group.dim {
+  opacity: 0.45;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.swatch {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--c);
+  border: 2px solid rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.08);
+}
+
+.swatch.selected {
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 3px #2d3a24;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 3px 3px 6px;
+}
+
+.look {
+  flex: 0 0 auto;
+  width: 76px;
+  padding: 4px 4px 3px;
+  border-radius: 14px;
+  background: #eef6e4;
+  border: 2px solid transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.look canvas {
+  width: 66px;
+  height: 42px;
+}
+
+.look span {
+  font-size: 12px;
+}
+
+.look.selected {
+  background: #fff;
+  border-color: #2d3a24;
+}
+
+.row.bottom {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.row.bottom .speeds {
+  margin-right: 10px;
+}
+
+.page[hidden] {
+  display: none;
+}
+
+.swatch.natural {
+  background: conic-gradient(from 200deg, var(--c) 0 50%, var(--c2) 50% 100%);
+}
+
+.speeds {
+  display: flex;
+  gap: 6px;
+  margin-right: auto;
+}
+
+.speed {
+  width: 48px;
+  height: 44px;
+  font-size: 24px;
+  border-radius: 12px;
+  background: #eef6e4;
+  border: 2px solid transparent;
+}
+
+.speed.selected {
+  background: #fff;
+  border-color: #2d3a24;
+}
+
+.small {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 16px;
+  background: #eef6e4;
+  border: 2px solid #cfe6b8;
+}
+
+/* Button to bring the controls back while watching. */
+.fab {
+  position: absolute;
+  right: calc(12px + env(safe-area-inset-right));
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  font-size: 26px;
+  background: rgba(255, 255, 255, 0.55);
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  display: none;
+}
+
+body.watching .fab {
+  display: block;
+}
+
+/* Phones turned sideways: put the controls on the right. */
+@media (orientation: landscape) and (max-height: 560px) {
+  #app {
+    flex-direction: row;
+  }
+
+  #panel {
+    width: var(--panel-size, 340px);
+    height: 100%;
+  }
+
+  .sticky {
+    padding-top: calc(8px + env(safe-area-inset-top));
+  }
+
+  #divider {
+    width: 22px;
+    height: auto;
+    cursor: col-resize;
+  }
+
+  #divider span {
+    width: 6px;
+    height: 56px;
+  }
+}

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Forest</title>
+  <meta name="description" content="A calm forest. Plant trees and watch the animals peek out and scamper by.">
+  <meta name="theme-color" content="#8fd0f0">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Forest">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main id="app">
+    <div id="sceneWrap">
+      <canvas id="scene" role="img" aria-label="A forest. Tap a tree to rustle it. Tap an animal to say hello. Drag a tree to move it."></canvas>
+      <button id="showPanel" class="fab" aria-label="Show controls" title="Show controls">🎨</button>
+    </div>
+
+    <div id="divider" role="separator" aria-label="Drag to resize the forest" title="Drag to resize"><span></span></div>
+
+    <section id="panel" aria-label="Make your forest">
+      <div class="sticky">
+        <div class="modes" role="tablist">
+          <button class="mode" role="tab" data-mode="trees">🌳 Trees</button>
+          <button class="mode" role="tab" data-mode="animals">🦊 Animals</button>
+        </div>
+        <div class="row top">
+          <div id="previewWrap">
+            <canvas id="preview" aria-hidden="true"></canvas>
+            <span id="count" aria-live="polite"></span>
+          </div>
+          <div class="actions">
+            <button id="add" class="big primary">＋ Add tree</button>
+            <button id="remove" class="big">－ Remove one</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="page" data-page="trees">
+        <p class="hint">Tap a tree to rustle it. Drag a tree to move it.</p>
+        <div class="group"><h2>Tree</h2><div class="choices" id="shapes"></div></div>
+        <div class="group"><h2>Leaves</h2><div class="swatches" id="leafColors"></div></div>
+        <div class="group"><h2>Size</h2><div class="choices" id="treeSizes"></div></div>
+      </div>
+
+      <div class="page" data-page="animals">
+        <p class="hint">Tap an animal to say hello.</p>
+        <div class="group"><h2>Animal</h2><div class="choices" id="kinds"></div></div>
+        <div class="group"><h2>Color</h2><div class="swatches" id="animalColors"></div></div>
+        <div class="group"><h2>Size</h2><div class="choices" id="animalSizes"></div></div>
+      </div>
+
+      <div class="row bottom">
+        <div class="speeds" id="times" aria-label="Time of day"></div>
+        <div class="speeds" id="speeds" aria-label="Speed"></div>
+      </div>
+      <div class="row bottom">
+        <button id="fullscreen" class="small" aria-label="Full screen" title="Full screen">⛶</button>
+        <button id="hidePanel" class="small" aria-label="Just watch" title="Hide controls">Just watch ▾</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="js/forest.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

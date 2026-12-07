@@ -1,0 +1,1616 @@
+(function () {
+  'use strict';
+
+  const F = window.Forest;
+  const TAU = Math.PI * 2;
+
+  // ---------- settings ----------
+
+  const LEAF_COLORS = [
+    ['#2d6a4f', 'Dark green'], ['#40916c', 'Green'], ['#52b788', 'Mint green'], ['#a7c957', 'Lime'],
+    ['#ffd166', 'Yellow'], ['#f4a261', 'Orange'], ['#e76f51', 'Red'], ['#ffafcc', 'Pink'],
+    ['#cdb4db', 'Lavender'], ['#8ecae6', 'Blue'], ['#f1f5f9', 'Snowy'],
+  ];
+
+  const ANIMAL_COLORS = [
+    ['natural', 'Natural'], ['#ff70a6', 'Pink'], ['#ff595e', 'Red'], ['#ff924c', 'Orange'],
+    ['#ffca3a', 'Yellow'], ['#8ac926', 'Green'], ['#2ec4b6', 'Teal'], ['#4d96ff', 'Blue'],
+    ['#b388eb', 'Purple'], ['#ffffff', 'White'], ['#5c5f66', 'Gray'], ['#3a2a20', 'Dark brown'],
+  ];
+
+  const TREE_SIZES = [
+    { id: 'small', label: 'Small', value: 0.3, bush: 0.1 },
+    { id: 'medium', label: 'Medium', value: 0.42, bush: 0.14 },
+    { id: 'large', label: 'Large', value: 0.55, bush: 0.18 },
+  ];
+
+  const ANIMAL_SIZES = [
+    { id: 'small', label: 'Small', value: 0.8 },
+    { id: 'medium', label: 'Medium', value: 1 },
+    { id: 'large', label: 'Large', value: 1.25 },
+  ];
+
+  const SPEEDS = [
+    { id: 'slow', value: 0.55, icon: '🐢', label: 'Slow' },
+    { id: 'medium', value: 1, icon: '🦊', label: 'Medium' },
+    { id: 'fast', value: 1.5, icon: '🐇', label: 'Fast' },
+  ];
+
+  const TIMES = [
+    { id: 'day', icon: '☀️', label: 'Day' },
+    { id: 'sunset', icon: '🌅', label: 'Sunset' },
+    { id: 'night', icon: '🌙', label: 'Night' },
+  ];
+
+  const MAX_TREES = 12;
+  const MAX_ANIMALS = 16;
+  const STORE_KEY = 'forest.v1';
+
+  const STARTER_TREES = [
+    { shape: 'pine', color: '#2d6a4f', size: 'large', x: 0.1, z: 0.2 },
+    { shape: 'round', color: '#52b788', size: 'medium', x: 0.32, z: 0.6 },
+    { shape: 'bush', color: '#40916c', size: 'medium', x: 0.47, z: 0.9 },
+    { shape: 'birch', color: '#a7c957', size: 'large', x: 0.62, z: 0.3 },
+    { shape: 'blossom', color: '#ffafcc', size: 'small', x: 0.8, z: 0.7 },
+    { shape: 'pine', color: '#40916c', size: 'medium', x: 0.94, z: 0.1 },
+  ];
+  const STARTER_ANIMALS = [
+    { kind: 'fox', color: 'natural', size: 'medium' },
+    { kind: 'bunny', color: 'natural', size: 'medium' },
+    { kind: 'squirrel', color: 'natural', size: 'medium' },
+    { kind: 'deer', color: 'natural', size: 'medium' },
+    { kind: 'hedgehog', color: 'natural', size: 'medium' },
+    { kind: 'bird', color: 'natural', size: 'medium' },
+    { kind: 'owl', color: 'natural', size: 'medium' },
+  ];
+
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // ---------- helpers ----------
+
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const pick = (list) => list[Math.floor(Math.random() * list.length)];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const $ = (id) => document.getElementById(id);
+  const ease = (k) => k * k * (3 - 2 * k);
+  let nextId = 1;
+
+  function load() {
+    try {
+      return JSON.parse(localStorage.getItem(STORE_KEY)) || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  let saveTimer = 0;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          STORE_KEY,
+          JSON.stringify({
+            mode: state.mode,
+            tree: state.tree,
+            animal: state.animal,
+            speed: state.speed,
+            time: state.time,
+            panelOpen: state.panelOpen,
+            panelSize: state.panelSize,
+            trees: trees.filter((t) => !t.leaving).map((t) => ({
+              shape: t.shape, color: t.color, size: t.size, x: t.x, z: t.z, seed: t.seed,
+            })),
+            animals: animals.filter((a) => !a.leaving).map((a) => ({ kind: a.kind, color: a.color, size: a.size })),
+          })
+        );
+      } catch (e) {
+        /* storage full or blocked: not important */
+      }
+    }, 300);
+  }
+
+  // ---------- state ----------
+
+  const saved = load() || {};
+  const state = {
+    mode: saved.mode === 'animals' ? 'animals' : 'trees',
+    tree: Object.assign({ shape: 'round', color: '#40916c', size: 'medium' }, saved.tree),
+    animal: Object.assign({ kind: 'fox', color: 'natural', size: 'medium' }, saved.animal),
+    speed: saved.speed || (reduceMotion ? 'slow' : 'medium'),
+    time: saved.time || 'day',
+    panelOpen: typeof saved.panelOpen === 'boolean' ? saved.panelOpen : true,
+    panelSize: Object.assign({ bottom: null, side: null }, saved.panelSize),
+  };
+  if (!F.ANIMALS[state.animal.kind]) state.animal.kind = 'fox';
+  if (!F.TREE_SHAPES.some((s) => s.id === state.tree.shape)) state.tree.shape = 'round';
+
+  let trees = [];
+  let animals = [];
+  const particles = [];
+  let fireflies = [];
+  let clouds = [];
+  let stars = [];
+
+  const canvas = $('scene');
+  const ctx = canvas.getContext('2d');
+  const skyLayer = document.createElement('canvas');
+  const landLayer = document.createElement('canvas');
+  let W = 0;
+  let H = 0;
+  let DPR = 1;
+  let groundY = 0;
+  let clock = 0;
+
+  const speedValue = () => (SPEEDS.find((s) => s.id === state.speed) || SPEEDS[1]).value;
+  const sizeOf = (list, id) => list.find((z) => z.id === id) || list[1];
+
+  // ---------- trees ----------
+
+  function makeTree(look) {
+    return {
+      id: nextId++,
+      shape: look.shape,
+      color: look.color,
+      size: look.size,
+      x: look.x != null ? look.x : 0.5,
+      z: look.z != null ? look.z : Math.random(),
+      seed: look.seed || ((Math.random() * 1e9) | 0),
+      phase: Math.random() * TAU,
+      rustle: 0,
+      grow: 1,
+      leaving: false,
+    };
+  }
+
+  const treeH = (t) => {
+    const s = sizeOf(TREE_SIZES, t.size);
+    return H * (t.shape === 'bush' ? s.bush : s.value);
+  };
+  const treeX = (t) => t.x * W;
+  const treeBase = (t) => groundY + t.z * H * 0.05;
+  const treeSway = (t) => Math.sin(clock * 0.7 + t.phase) * 0.012 + t.rustle * Math.sin(clock * 20) * 0.06;
+  const liveTrees = () => trees.filter((t) => !t.leaving);
+  const treeById = (id) => trees.find((t) => t.id === id && !t.leaving) || null;
+
+  /** Somewhere with room for a new tree. */
+  function freeSpot() {
+    const live = liveTrees();
+    let best = 0.5;
+    let bestD = -1;
+    for (let i = 0; i < 40; i++) {
+      const x = rand(0.06, 0.94);
+      let d = Infinity;
+      for (const t of live) d = Math.min(d, Math.abs(t.x - x));
+      if (d > bestD) {
+        bestD = d;
+        best = x;
+      }
+    }
+    return best;
+  }
+
+  function addTree() {
+    if (liveTrees().length >= MAX_TREES) return;
+    const t = makeTree(Object.assign({}, state.tree, { x: freeSpot() }));
+    t.grow = 0;
+    trees.push(t);
+    sortTrees();
+    afterCountChange();
+  }
+
+  function removeTree() {
+    const live = liveTrees();
+    if (!live.length) return;
+    const t = live.reduce((a, b) => (b.id > a.id ? b : a)); // the newest one
+    t.leaving = true;
+    afterCountChange();
+  }
+
+  function sortTrees() {
+    trees.sort((a, b) => a.z - b.z);
+  }
+
+  // ---------- animals ----------
+
+  const kindOf = (a) => F.ANIMALS[a.kind] || F.ANIMALS.fox;
+  const animalScale = (a) => H * 0.1 * kindOf(a).scale * sizeOf(ANIMAL_SIZES, a.size).value;
+
+  function makeAnimal(look) {
+    const a = {
+      id: nextId++,
+      kind: look.kind,
+      color: look.color || 'natural',
+      size: look.size || 'medium',
+      t: Math.random() * 10,
+      blinkT: rand(1, 4),
+      hop: 0,
+      leaving: false,
+      facing: 1,
+      ph: 0,
+      x: 0,
+      y: 0,
+    };
+    return a;
+  }
+
+  /** A new animal comes in from the side of the screen. */
+  function bringIn(a) {
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    const sc = animalScale(a);
+    if (kindOf(a).flies) {
+      a.x = dir > 0 ? -sc : W + sc;
+      a.y = rand(H * 0.1, H * 0.4);
+      flyNext(a);
+    } else {
+      a.x = dir > 0 ? -sc * 1.2 : W + sc * 1.2;
+      a.st = 'run';
+      a.dir = dir;
+      a.from = null;
+      a.target = groundTarget(a, true);
+      if (a.target.type === 'away') a.target = { type: 'spot', x: rand(0.2, 0.8) * W };
+      a.dir = Math.sign(targetX(a.target) - a.x) || dir;
+    }
+  }
+
+  function addAnimal() {
+    if (animals.filter((a) => !a.leaving).length >= MAX_ANIMALS) return;
+    const a = makeAnimal(state.animal);
+    bringIn(a);
+    animals.push(a);
+    afterCountChange();
+  }
+
+  function removeAnimal() {
+    for (let i = animals.length - 1; i >= 0; i--) {
+      const a = animals[i];
+      if (a.leaving) continue;
+      a.leaving = true;
+      if (kindOf(a).flies) flyAway(a);
+      else if (a.st === 'out') animals.splice(i, 1);
+      else startRun(a, { type: 'away' });
+      break;
+    }
+    afterCountChange();
+  }
+
+  // ----- ground animals -----
+
+  /** Can this animal hide behind that tree? (Bushes are only for small ones.) */
+  function fits(a, t) {
+    if (t.shape !== 'bush') return true;
+    return kindOf(a).top * animalScale(a) < treeH(t) * 0.92;
+  }
+
+  function groundTarget(a, entering) {
+    const options = liveTrees().filter((t) => t.id !== a.tree && t.grow >= 1 && fits(a, t));
+    const r = Math.random();
+    if (options.length && r < 0.62) return { type: 'tree', id: pick(options).id };
+    if (r < 0.88 || entering) return { type: 'spot', x: rand(0.08, 0.92) * W };
+    return { type: 'away' };
+  }
+
+  function targetX(tg) {
+    if (tg.type === 'tree') {
+      const t = treeById(tg.id);
+      return t ? treeX(t) : W / 2;
+    }
+    if (tg.type === 'spot') return tg.x;
+    return W / 2;
+  }
+
+  /** Where the trunk (or bush) hides things, on side s. */
+  function clipEdge(t, s) {
+    const h = treeH(t);
+    if (t.shape === 'bush') return treeX(t) - s * 0.62 * h;
+    return treeX(t) + s * F.TRUNK_HALF[t.shape] * h;
+  }
+
+  /** Position for peeking out of side s of tree t, p = 0 (hidden) .. 1 (out). */
+  function peekPos(a, t, s, p) {
+    const k = kindOf(a);
+    const sc = animalScale(a);
+    const h = treeH(t);
+    if (t.shape === 'bush') {
+      const base = treeBase(t);
+      const clipY = base - h * 0.45;
+      const y0 = clipY + k.top * sc + 2;
+      const y1 = Math.min(base, base - h + -k.head[1] * sc);
+      return { x: treeX(t) + a.bushOff * h, y: y0 + (y1 - y0) * ease(p) };
+    }
+    const up = clamp((-k.head[1] * sc) / h, 0, 1);
+    const cover = F.coverHalf(t.shape, up) * h;
+    const headLen = (k.front - (k.head[0] - k.head[2])) * sc;
+    const nose = treeX(t) + s * (cover + ease(p) * headLen);
+    return { x: nose - s * k.front * sc, y: groundY - 1 };
+  }
+
+  function startPeek(a, t) {
+    a.st = 'peek';
+    a.tree = t.id;
+    a.side = Math.random() < 0.5 ? -1 : 1;
+    if (t.shape === 'bush') {
+      a.bushOff = rand(-0.3, 0.3);
+      a.facing = Math.random() < 0.5 ? -1 : 1;
+    } else {
+      a.facing = a.side;
+    }
+    a.p = 0;
+    a.pdir = 1;
+    a.timer = rand(1.5, 4);
+  }
+
+  function startRun(a, target) {
+    const t = a.tree != null ? treeById(a.tree) : null;
+    const tx = target.type === 'away' ? null : targetX(target);
+    let dir;
+    if (target.type === 'away') dir = a.x < W / 2 ? -1 : 1;
+    else dir = Math.sign(tx - (t ? treeX(t) : a.x)) || 1;
+    if (target.type === 'away' && t) dir = Math.random() < 0.5 ? -1 : 1;
+    if (t && (a.st === 'hide' || a.st === 'peek')) {
+      // Slip out from behind the tree on the side we are heading to.
+      if (t.shape === 'bush') {
+        a.x = treeX(t);
+      } else {
+        a.x = peekPos(a, t, dir, 0).x;
+      }
+      a.from = t.id;
+      a.fromSide = dir;
+    } else {
+      a.from = null;
+    }
+    a.y = groundY - 1;
+    a.st = 'run';
+    a.dir = dir;
+    a.facing = dir;
+    a.target = target;
+    a.tree = null;
+  }
+
+  function updateGround(a, dt, sp) {
+    const k = kindOf(a);
+    const sc = animalScale(a);
+    switch (a.st) {
+      case 'hide': {
+        const t = treeById(a.tree);
+        if (!t) {
+          a.st = 'sit';
+          a.timer = 0;
+          break;
+        }
+        a.x = treeX(t);
+        a.timer -= dt * sp;
+        if (a.timer <= 0) {
+          if (a.leaving) startRun(a, { type: 'away' });
+          else if (Math.random() < 0.6) startPeek(a, t);
+          else startRun(a, groundTarget(a));
+        }
+        break;
+      }
+      case 'peek': {
+        const t = treeById(a.tree);
+        if (!t) {
+          a.st = 'sit';
+          a.timer = 0.3;
+          break;
+        }
+        if (a.pdir > 0) {
+          a.p = Math.min(1, a.p + dt * 1.8 * sp);
+          if (a.p >= 1) {
+            a.timer -= dt * sp;
+            if (a.timer <= 0 || a.leaving) a.pdir = -1;
+          }
+        } else {
+          a.p = Math.max(0, a.p - dt * 1.6 * sp);
+          if (a.p <= 0) {
+            a.st = 'hide';
+            a.timer = rand(1.2, 4.5);
+          }
+        }
+        const pos = peekPos(a, t, a.side, a.p);
+        a.x = pos.x;
+        a.y = pos.y;
+        break;
+      }
+      case 'run': {
+        const v = sc * (k.hops ? 1.7 : 2.1) * sp;
+        a.x += a.dir * v * dt;
+        a.y = groundY - 1;
+        a.ph += dt * (k.hops ? 9 : 13) * sp;
+        a.facing = a.dir;
+        const backX = a.x + a.dir * k.back * sc;
+        // Clear of the tree it came from?
+        if (a.from != null) {
+          const ft = treeById(a.from);
+          if (!ft || (backX - clipEdge(ft, a.dir)) * a.dir > 0) a.from = null;
+        }
+        const tg = a.target;
+        if (tg.type === 'tree') {
+          const t = treeById(tg.id);
+          if (!t) {
+            a.target = { type: 'spot', x: clamp(a.x + a.dir * W * 0.2, W * 0.05, W * 0.95) };
+            break;
+          }
+          // Turn around if the tree was moved behind us.
+          if ((treeX(t) - a.x) * a.dir < -treeH(t) * 0.7 && a.from == null) {
+            a.dir = -a.dir;
+            break;
+          }
+          const done =
+            t.shape === 'bush'
+              ? (a.x - treeX(t)) * a.dir >= 0
+              : (backX - clipEdge(t, -a.dir)) * a.dir > 0;
+          if (done) {
+            a.st = 'hide';
+            a.tree = t.id;
+            a.timer = rand(0.8, 3);
+          }
+        } else if (tg.type === 'spot') {
+          if ((a.x - tg.x) * a.dir >= 0) {
+            a.st = 'sit';
+            a.timer = rand(1.8, 4);
+            if (Math.random() < 0.5) a.facing = -a.facing;
+          }
+        } else if (tg.type === 'away') {
+          const off = a.dir > 0 ? backX > W + 4 : backX < -4;
+          if (off) {
+            a.st = 'out';
+            a.timer = rand(2, 6);
+          }
+        }
+        break;
+      }
+      case 'sit':
+        a.y = groundY - 1;
+        a.timer -= dt * sp;
+        if (a.timer <= 0) {
+          a.tree = null;
+          startRun(a, a.leaving ? { type: 'away' } : groundTarget(a));
+        }
+        break;
+      case 'out':
+        a.timer -= dt * sp;
+        if (a.timer <= 0) bringIn(a);
+        break;
+    }
+  }
+
+  // ----- birds -----
+
+  function perchKey(t, i) {
+    return t.id + ':' + i;
+  }
+
+  function freePerches(a) {
+    const taken = new Set();
+    for (const b of animals) {
+      if (b !== a && b.perch) taken.add(b.perch);
+    }
+    const list = [];
+    for (const t of liveTrees()) {
+      if (t.grow < 1) continue;
+      F.PERCHES[t.shape].forEach((_, i) => {
+        if (!taken.has(perchKey(t, i))) list.push({ tree: t.id, i });
+      });
+    }
+    return list;
+  }
+
+  function perchPoint(t, i) {
+    const [px, py] = F.PERCHES[t.shape][i];
+    const h = treeH(t) * t.grow;
+    const a = treeSway(t);
+    const x = px * h;
+    const y = py * h;
+    return {
+      x: treeX(t) + x * Math.cos(a) - y * Math.sin(a),
+      y: treeBase(t) + x * Math.sin(a) + y * Math.cos(a),
+    };
+  }
+
+  function flyTo(a, tx, ty, then) {
+    a.st = 'fly';
+    a.fx = a.x;
+    a.fy = a.y;
+    a.tx = tx;
+    a.ty = ty;
+    a.ft = 0;
+    const dist = Math.hypot(tx - a.x, ty - a.y);
+    a.fdur = clamp(dist / (H * (a.kind === 'owl' ? 0.35 : 0.5)), 0.8, 5);
+    a.then = then;
+    a.facing = tx >= a.x ? 1 : -1;
+  }
+
+  function flyNext(a) {
+    a.perch = null;
+    const free = freePerches(a);
+    if (a.leaving || !free.length || Math.random() < 0.12) {
+      if (a.leaving || Math.random() < 0.5) {
+        flyAway(a);
+        return;
+      }
+      // Swoop over to somewhere in the sky, then decide again.
+      flyTo(a, rand(0.1, 0.9) * W, rand(0.12, 0.45) * H, { type: 'sky' });
+      return;
+    }
+    const choice = pick(free);
+    const t = treeById(choice.tree);
+    a.perch = perchKey(t, choice.i);
+    const p = perchPoint(t, choice.i);
+    flyTo(a, p.x, p.y, { type: 'perch', tree: t.id, i: choice.i });
+  }
+
+  function flyAway(a) {
+    a.perch = null;
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    flyTo(a, dir > 0 ? W + H * 0.15 : -H * 0.15, rand(0.05, 0.3) * H, { type: 'away' });
+  }
+
+  function updateBird(a, dt, sp) {
+    const owl = a.kind === 'owl';
+    if (a.st === 'perch') {
+      const t = treeById(a.tree);
+      if (!t) {
+        flyNext(a);
+        return;
+      }
+      const p = perchPoint(t, a.perchI);
+      a.x = p.x;
+      a.y = p.y;
+      a.timer -= dt * sp;
+      a.turnT -= dt * sp;
+      if (a.turnT <= 0) {
+        a.facing = -a.facing;
+        a.turnT = rand(2, 6);
+        if (!owl) a.hop = Math.max(a.hop, 0.6);
+      }
+      if (a.timer <= 0 || a.leaving) flyNext(a);
+    } else if (a.st === 'fly') {
+      const th = a.then;
+      // Keep up with a tree that sways or was moved.
+      if (th.type === 'perch') {
+        const t = treeById(th.tree);
+        if (!t) {
+          a.x = a.x || 0;
+          flyNext(a);
+          return;
+        }
+        const p = perchPoint(t, th.i);
+        a.tx = p.x;
+        a.ty = p.y;
+      }
+      a.ft = Math.min(1, a.ft + (dt * sp) / a.fdur);
+      const k = ease(a.ft);
+      const lift = Math.min(H * 0.25, Math.hypot(a.tx - a.fx, a.ty - a.fy) * 0.3);
+      const cx = (a.fx + a.tx) / 2;
+      const cy = Math.min(a.fy, a.ty) - lift;
+      const u = 1 - k;
+      a.x = u * u * a.fx + 2 * u * k * cx + k * k * a.tx;
+      a.y = u * u * a.fy + 2 * u * k * cy + k * k * a.ty;
+      a.flap = (a.flap || 0) + dt * (owl ? 9 : 20);
+      if (a.ft >= 1) {
+        if (th.type === 'perch') {
+          a.st = 'perch';
+          a.tree = th.tree;
+          a.perchI = th.i;
+          a.timer = owl ? rand(8, 18) : rand(4, 10);
+          a.turnT = rand(1.5, 5);
+        } else if (th.type === 'sky') {
+          flyNext(a);
+        } else {
+          a.st = 'out';
+          a.timer = rand(3, 8);
+        }
+      }
+    } else if (a.st === 'out') {
+      a.timer -= dt * sp;
+      if (a.timer <= 0) bringIn(a);
+    }
+  }
+
+  function updateAnimal(a, dt) {
+    const sp = speedValue();
+    a.t += dt;
+    a.blinkT -= dt;
+    if (a.blinkT < -0.14) a.blinkT = rand(2, 5);
+    a.hop = Math.max(0, a.hop - dt * 1.8);
+    if (kindOf(a).flies) updateBird(a, dt, sp);
+    else updateGround(a, dt, sp);
+  }
+
+  // ---------- particles ----------
+
+  function leavesFrom(t) {
+    const h = treeH(t);
+    const n = t.shape === 'bush' ? 4 : 7;
+    const color = t.shape === 'blossom' ? F.shade(t.color, 0.5) : t.color;
+    for (let i = 0; i < n; i++) {
+      particles.push({
+        type: 'leaf',
+        x: treeX(t) + rand(-0.3, 0.3) * h,
+        y: treeBase(t) - rand(0.45, 0.9) * h,
+        vy: rand(H * 0.05, H * 0.09),
+        ph: Math.random() * TAU,
+        rot: Math.random() * TAU,
+        r: H * rand(0.008, 0.013),
+        color: Math.random() < 0.3 ? F.shade(color, 0.25) : color,
+        life: 6,
+      });
+    }
+  }
+
+  function hearts(x, y) {
+    for (let i = 0; i < 3; i++) {
+      particles.push({
+        type: 'heart',
+        x: x + rand(-10, 10),
+        y: y - i * 6,
+        vy: rand(28, 45),
+        ph: Math.random() * TAU,
+        r: H * rand(0.014, 0.02),
+        life: 1.6 + i * 0.2,
+        max: 1.6 + i * 0.2,
+      });
+    }
+  }
+
+  const BUTTERFLY_COLORS = ['#ff70a6', '#ffca3a', '#8ecae6', '#b388eb', '#ff924c', '#ffffff'];
+  function butterfly(x, y) {
+    if (particles.filter((p) => p.type === 'fly').length > 12) return;
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    particles.push({
+      type: 'fly',
+      x,
+      y,
+      vx: dir * rand(30, 55),
+      vy: -rand(18, 35),
+      ph: Math.random() * TAU,
+      r: H * 0.016,
+      color: pick(BUTTERFLY_COLORS),
+      life: 9,
+    });
+  }
+
+  function updateParticles(dt) {
+    for (const p of particles) {
+      p.life -= dt;
+      p.ph += dt * (p.type === 'fly' ? 18 : 2.5);
+      if (p.type === 'leaf') {
+        if (p.y < groundY + H * 0.03) {
+          p.y += p.vy * dt;
+          p.x += Math.sin(p.ph) * H * 0.04 * dt;
+          p.rot += dt * 1.5;
+        }
+      } else if (p.type === 'heart') {
+        p.y -= p.vy * dt;
+        p.x += Math.sin(p.ph * 2) * 10 * dt;
+      } else if (p.type === 'fly') {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt + Math.sin(p.ph * 0.25) * 30 * dt;
+        if (p.x < -40 || p.x > W + 40 || p.y < -40) p.life = 0;
+      }
+    }
+    for (let i = particles.length - 1; i >= 0; i--) if (particles[i].life <= 0) particles.splice(i, 1);
+    if (particles.length > 160) particles.splice(0, particles.length - 160);
+
+    for (const f of fireflies) {
+      f.ph += dt;
+      f.x += Math.sin(f.ph * f.sx) * 14 * dt;
+      f.y += Math.cos(f.ph * f.sy) * 10 * dt;
+    }
+    for (const c of clouds) {
+      c.x += c.v * dt * speedValue();
+      if (c.x - c.w > W) c.x = -c.w * 1.2;
+    }
+  }
+
+  function drawParticles() {
+    for (const p of particles) {
+      if (p.type === 'leaf') {
+        ctx.globalAlpha = Math.min(1, p.life / 1.5);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.r, p.r * 0.55, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      } else if (p.type === 'heart') {
+        ctx.globalAlpha = Math.min(1, p.life / (p.max * 0.5));
+        F.heart(ctx, p.x, p.y, p.r, '#ff5d8f');
+      } else if (p.type === 'fly') {
+        ctx.globalAlpha = Math.min(1, p.life);
+        const w = Math.abs(Math.sin(p.ph)) * 0.8 + 0.2;
+        ctx.fillStyle = p.color;
+        for (const s of [-1, 1]) {
+          ctx.beginPath();
+          ctx.ellipse(p.x + s * p.r * 0.55 * w, p.y - p.r * 0.2, p.r * 0.6 * w, p.r * 0.75, s * 0.3, 0, TAU);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.ellipse(p.x + s * p.r * 0.4 * w, p.y + p.r * 0.45, p.r * 0.4 * w, p.r * 0.45, -s * 0.3, 0, TAU);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#3a2a20';
+        ctx.fillRect(p.x - 1, p.y - p.r * 0.6, 2, p.r * 1.3);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- scenery ----------
+
+  const SKIES = {
+    day: ['#7ec8ee', '#cdeefa'],
+    sunset: ['#7a77c9', '#f6a38f', '#ffd9a0'],
+    night: ['#3a4f8f', '#7088c0'],
+  };
+
+  function buildScene() {
+    const rnd = F.seededRandom(21);
+    groundY = H * 0.8;
+
+    // Sky.
+    skyLayer.width = Math.round(W * DPR);
+    skyLayer.height = Math.round(H * DPR);
+    let g = skyLayer.getContext('2d');
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const stops = SKIES[state.time] || SKIES.day;
+    const grad = g.createLinearGradient(0, 0, 0, groundY);
+    stops.forEach((c, i) => grad.addColorStop(i / (stops.length - 1), c));
+    g.fillStyle = grad;
+    g.fillRect(0, 0, W, H);
+    if (state.time !== 'night') {
+      const sx = state.time === 'day' ? W * 0.82 : W * 0.28;
+      const sy = state.time === 'day' ? H * 0.15 : H * 0.6;
+      const r = H * 0.055;
+      const glow = g.createRadialGradient(sx, sy, r * 0.5, sx, sy, r * 3);
+      glow.addColorStop(0, 'rgba(255,240,180,0.7)');
+      glow.addColorStop(1, 'rgba(255,240,180,0)');
+      g.fillStyle = glow;
+      g.fillRect(sx - r * 3, sy - r * 3, r * 6, r * 6);
+      g.fillStyle = state.time === 'day' ? '#ffe066' : '#ffb35c';
+      g.beginPath();
+      g.arc(sx, sy, r, 0, TAU);
+      g.fill();
+    }
+
+    // Hills and ground.
+    landLayer.width = Math.round(W * DPR);
+    landLayer.height = Math.round(H * DPR);
+    g = landLayer.getContext('2d');
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const hill = (base, amp, color, seed, treesToo) => {
+      const r2 = F.seededRandom(seed);
+      const pts = [];
+      const n = 7;
+      for (let i = 0; i <= n; i++) pts.push([(W * i) / n, base - amp * (0.4 + r2() * 0.6)]);
+      g.fillStyle = color;
+      g.beginPath();
+      g.moveTo(0, H);
+      g.lineTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) {
+        const [x0, y0] = pts[i - 1];
+        const [x1, y1] = pts[i];
+        g.quadraticCurveTo((x0 + x1) / 2, Math.min(y0, y1) - amp * 0.3, x1, y1);
+      }
+      g.lineTo(W, H);
+      g.closePath();
+      g.fill();
+      if (treesToo) {
+        // Little faraway trees along the hill.
+        const count = Math.round(W / 26);
+        for (let i = 0; i < count; i++) {
+          const x = r2() * W;
+          const seg = Math.min(n - 1, Math.floor((x / W) * n));
+          const [x0, y0] = pts[seg];
+          const [x1, y1] = pts[seg + 1];
+          const k = (x - x0) / (x1 - x0);
+          const y = y0 + (y1 - y0) * k - amp * 0.3 * Math.sin(k * Math.PI) + 4;
+          const h = H * (0.03 + r2() * 0.035);
+          g.beginPath();
+          g.moveTo(x, y - h);
+          g.lineTo(x + h * 0.32, y);
+          g.lineTo(x - h * 0.32, y);
+          g.closePath();
+          g.fill();
+        }
+      }
+    };
+    hill(groundY - H * 0.12, H * 0.09, '#b9dcb0', 3, true);
+    hill(groundY - H * 0.04, H * 0.07, '#97c98c', 5, true);
+
+    // Grass.
+    const grass = g.createLinearGradient(0, groundY - H * 0.02, 0, H);
+    grass.addColorStop(0, '#8fcf6a');
+    grass.addColorStop(1, '#5ea544');
+    g.fillStyle = grass;
+    g.beginPath();
+    g.moveTo(0, H);
+    g.lineTo(0, groundY - H * 0.015);
+    const bumps = 8;
+    for (let i = 1; i <= bumps; i++) {
+      const x = (W * i) / bumps;
+      g.quadraticCurveTo(x - W / bumps / 2, groundY - H * 0.03, x, groundY - H * 0.015);
+    }
+    g.lineTo(W, H);
+    g.closePath();
+    g.fill();
+    // Tufts, flowers and mushrooms in the grass.
+    g.strokeStyle = '#4f9a3a';
+    g.lineWidth = 1.5;
+    g.lineCap = 'round';
+    for (let i = 0; i < Math.round(W / 9); i++) {
+      const x = rnd() * W;
+      const y = groundY + rnd() * (H - groundY);
+      const h = 3 + rnd() * 5;
+      g.beginPath();
+      g.moveTo(x - 2, y - h);
+      g.lineTo(x, y);
+      g.lineTo(x + 2, y - h * 0.9);
+      g.stroke();
+    }
+    const flowerColors = ['#ffffff', '#ffd166', '#ff8fab', '#cdb4db'];
+    for (let i = 0; i < Math.round(W / 30); i++) {
+      const x = rnd() * W;
+      const y = groundY + H * 0.02 + rnd() * (H - groundY - H * 0.03);
+      const r = 2 + rnd() * 2;
+      g.fillStyle = flowerColors[Math.floor(rnd() * flowerColors.length)];
+      for (let j = 0; j < 5; j++) {
+        const a = (j / 5) * TAU;
+        g.beginPath();
+        g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, r * 0.75, 0, TAU);
+        g.fill();
+      }
+      g.fillStyle = '#f4a261';
+      g.beginPath();
+      g.arc(x, y, r * 0.6, 0, TAU);
+      g.fill();
+    }
+    for (let i = 0; i < Math.max(2, Math.round(W / 220)); i++) {
+      const x = rnd() * W;
+      const y = groundY + H * 0.06 + rnd() * (H - groundY - H * 0.09);
+      const r = H * 0.014;
+      g.fillStyle = '#f5ebe0';
+      g.fillRect(x - r * 0.35, y - r * 0.9, r * 0.7, r * 0.9);
+      g.fillStyle = '#e63946';
+      g.beginPath();
+      g.arc(x, y - r * 0.8, r, Math.PI, TAU);
+      g.closePath();
+      g.fill();
+      g.fillStyle = '#fff';
+      for (const [dx, dy] of [[-0.45, -1.15], [0.2, -1.4], [0.55, -1.0]]) {
+        g.beginPath();
+        g.arc(x + dx * r, y + dy * r, r * 0.16, 0, TAU);
+        g.fill();
+      }
+    }
+
+    // Moving things in the sky.
+    clouds = [];
+    const nc = Math.max(3, Math.round(W / 220));
+    for (let i = 0; i < nc; i++) {
+      clouds.push({ x: rnd() * W, y: H * (0.06 + rnd() * 0.25), w: H * (0.08 + rnd() * 0.06), v: 3 + rnd() * 6 });
+    }
+    stars = [];
+    for (let i = 0; i < Math.round((W * H) / 5000); i++) {
+      stars.push({ x: rnd() * W, y: rnd() * groundY * 0.75, r: 0.6 + rnd() * 1.2, ph: rnd() * TAU });
+    }
+    fireflies = [];
+    for (let i = 0; i < Math.max(8, Math.round(W / 45)); i++) {
+      fireflies.push({
+        x: rnd() * W,
+        y: groundY - H * (0.05 + rnd() * 0.45),
+        ph: rnd() * 20,
+        sx: 0.3 + rnd() * 0.6,
+        sy: 0.3 + rnd() * 0.6,
+      });
+    }
+  }
+
+  function drawCloud(c) {
+    ctx.fillStyle = state.time === 'night' ? 'rgba(200,210,240,0.25)' : 'rgba(255,255,255,0.85)';
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, c.w, c.w * 0.32, 0, 0, TAU);
+    ctx.ellipse(c.x - c.w * 0.4, c.y - c.w * 0.12, c.w * 0.38, c.w * 0.3, 0, 0, TAU);
+    ctx.ellipse(c.x + c.w * 0.2, c.y - c.w * 0.2, c.w * 0.45, c.w * 0.36, 0, 0, TAU);
+    ctx.fill();
+  }
+
+  // ---------- drawing the world ----------
+
+  function drawTree(t) {
+    const h = treeH(t) * t.grow;
+    if (h < 1) return;
+    ctx.save();
+    ctx.translate(treeX(t), treeBase(t));
+    ctx.rotate(treeSway(t));
+    ctx.scale(h, h);
+    F.drawTreeUnits(ctx, t);
+    ctx.restore();
+  }
+
+  function clipHalf(x, keepDir) {
+    // Keep only what is on the keepDir side of x.
+    const big = W * 4;
+    ctx.beginPath();
+    if (keepDir > 0) ctx.rect(x, -H, big, H * 3);
+    else ctx.rect(x - big, -H, big, H * 3);
+    ctx.clip();
+  }
+
+  function poseOf(a) {
+    const k = kindOf(a);
+    const pose = {
+      facing: a.facing || 1,
+      ph: null,
+      blink: a.blinkT < 0,
+      tilt: 0,
+      t: a.t,
+      flap: null,
+    };
+    if (k.flies) {
+      if (a.st === 'fly') pose.flap = a.flap;
+      else pose.tilt = Math.sin(a.t * 0.9) * 0.08;
+    } else if (a.st === 'run' && !k.hops) {
+      pose.ph = a.ph;
+    } else if (a.st === 'peek' || a.st === 'sit') {
+      pose.tilt = Math.sin(a.t * 1.4) * 0.12;
+    }
+    return pose;
+  }
+
+  function drawGroundAnimal(a) {
+    if (a.st === 'hide' || a.st === 'out') return;
+    const k = kindOf(a);
+    const sc = animalScale(a);
+    let y = a.y;
+    if (a.st === 'run' && k.hops) y -= Math.abs(Math.sin(a.ph)) * sc * 0.28;
+    y -= Math.sin(a.hop * Math.PI) * sc * 0.35;
+    ctx.save();
+    if (a.st === 'peek') {
+      const t = treeById(a.tree);
+      if (t) {
+        if (t.shape === 'bush') {
+          ctx.beginPath();
+          ctx.rect(-W, -H, W * 3, treeBase(t) - treeH(t) * 0.45 + H);
+          ctx.clip();
+        } else {
+          clipHalf(clipEdge(t, a.side), a.side);
+        }
+      }
+    } else if (a.st === 'run') {
+      const from = a.from != null ? treeById(a.from) : null;
+      if (from) clipHalf(clipEdge(from, a.dir), a.dir);
+      if (a.target.type === 'tree') {
+        const t = treeById(a.target.id);
+        if (t) clipHalf(clipEdge(t, -a.dir), -a.dir);
+      }
+    }
+    F.drawAnimal(ctx, a, a.x, y, sc, poseOf(a));
+    ctx.restore();
+  }
+
+  function drawBird(a) {
+    if (a.st === 'out') return;
+    const sc = animalScale(a);
+    const y = a.y - Math.sin(a.hop * Math.PI) * sc * 0.25;
+    const pose = poseOf(a);
+    F.drawAnimal(ctx, a, a.x, y + (a.st === 'fly' ? sc * 0.3 : 0), sc, pose);
+  }
+
+  function drawWorld(withOverlay) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(skyLayer, 0, 0);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    if (state.time === 'night') {
+      for (const s of stars) {
+        ctx.globalAlpha = 0.55 + Math.sin(clock * 1.5 + s.ph) * 0.4;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    for (const cl of clouds) drawCloud(cl);
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(landLayer, 0, 0);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    // Ground animals live just behind the trees, so they can hide.
+    for (const a of animals) if (!kindOf(a).flies) drawGroundAnimal(a);
+    for (const t of trees) drawTree(t);
+    for (const a of animals) if (kindOf(a).flies) drawBird(a);
+    drawParticles();
+
+    if (withOverlay) {
+      if (state.time === 'night') {
+        ctx.fillStyle = 'rgba(15,25,75,0.42)';
+        ctx.fillRect(0, 0, W, H);
+        // Moon and fireflies glow on top.
+        const mx = W * 0.82;
+        const my = H * 0.14;
+        const r = H * 0.045;
+        const glow = ctx.createRadialGradient(mx, my, r * 0.6, mx, my, r * 3);
+        glow.addColorStop(0, 'rgba(255,250,220,0.35)');
+        glow.addColorStop(1, 'rgba(255,250,220,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(mx - r * 3, my - r * 3, r * 6, r * 6);
+        ctx.fillStyle = '#fff6d5';
+        ctx.beginPath();
+        ctx.arc(mx, my, r, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(220,210,170,0.6)';
+        for (const [dx, dy, rr] of [[-0.3, -0.2, 0.18], [0.25, 0.25, 0.14], [0.1, -0.35, 0.1]]) {
+          ctx.beginPath();
+          ctx.arc(mx + dx * r, my + dy * r, rr * r, 0, TAU);
+          ctx.fill();
+        }
+        for (const f of fireflies) {
+          const on = 0.5 + Math.sin(f.ph * 2.2) * 0.5;
+          const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, 9);
+          g.addColorStop(0, `rgba(255,250,150,${0.9 * on})`);
+          g.addColorStop(1, 'rgba(255,250,150,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(f.x - 9, f.y - 9, 18, 18);
+        }
+      } else if (state.time === 'sunset') {
+        ctx.fillStyle = 'rgba(255,120,70,0.12)';
+        ctx.fillRect(0, 0, W, H);
+      }
+    }
+  }
+
+  // ---------- main loop ----------
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    clock += dt;
+
+    for (const t of trees) {
+      t.rustle = Math.max(0, t.rustle - dt * 1.2);
+      if (t.leaving) t.grow = Math.max(0, t.grow - dt * 2.2);
+      else if (t.grow < 1) t.grow = Math.min(1, t.grow + dt * 1.6);
+    }
+    trees = trees.filter((t) => !(t.leaving && t.grow <= 0));
+    for (const a of animals) updateAnimal(a, dt);
+    animals = animals.filter((a) => !(a.leaving && a.st === 'out'));
+    updateParticles(dt);
+
+    drawWorld(true);
+    drawPreview();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- sizing ----------
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const newW = Math.max(1, rect.width);
+    const newH = Math.max(1, rect.height);
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    if (W && H) {
+      const sx = newW / W;
+      const sy = newH / H;
+      for (const a of animals) {
+        a.x *= sx;
+        a.y *= sy;
+        if (a.fx != null) {
+          a.fx *= sx;
+          a.fy *= sy;
+          a.tx *= sx;
+          a.ty *= sy;
+        }
+        if (a.target && a.target.type === 'spot') a.target.x *= sx;
+      }
+      for (const p of particles) {
+        p.x *= sx;
+        p.y *= sy;
+      }
+    }
+    W = newW;
+    H = newH;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    buildScene();
+  }
+
+  // ---------- touch ----------
+
+  function hitAnimal(px, py) {
+    for (let i = animals.length - 1; i >= 0; i--) {
+      const a = animals[i];
+      if (a.leaving || a.st === 'hide' || a.st === 'out') continue;
+      const k = kindOf(a);
+      const sc = animalScale(a);
+      const f = a.facing || 1;
+      const x0 = Math.min(a.x + f * k.front * sc, a.x + f * k.back * sc) - 8;
+      const x1 = Math.max(a.x + f * k.front * sc, a.x + f * k.back * sc) + 8;
+      if (px < x0 || px > x1 || py > a.y + 8 || py < a.y - k.top * sc - 8) continue;
+      if (a.st === 'peek') {
+        const t = treeById(a.tree);
+        if (a.p < 0.3 || !t) continue;
+        if (t.shape !== 'bush' && (px - clipEdge(t, a.side)) * a.side < 0) continue;
+      }
+      return a;
+    }
+    return null;
+  }
+
+  function hitTree(px, py) {
+    for (let i = trees.length - 1; i >= 0; i--) {
+      const t = trees[i];
+      if (t.leaving) continue;
+      const h = treeH(t);
+      const base = treeBase(t);
+      if (py > base + 6 || py < base - h - 6) continue;
+      const up = clamp((base - py) / h, 0, 1);
+      const half = Math.max(F.coverHalf(t.shape, up) * h, 14);
+      if (Math.abs(px - treeX(t)) <= half + 4) return t;
+    }
+    return null;
+  }
+
+  function hello(a) {
+    a.hop = 1;
+    const k = kindOf(a);
+    hearts(a.x, a.y - k.top * animalScale(a));
+    if (a.st === 'peek') a.timer = Math.max(a.timer, 1.5);
+  }
+
+  function rustle(t) {
+    t.rustle = 1;
+    leavesFrom(t);
+    for (const a of animals) {
+      if (a.leaving) continue;
+      if (a.st === 'hide' && a.tree === t.id) startPeek(a, t);
+      else if (a.st === 'perch' && a.tree === t.id) flyNext(a);
+    }
+  }
+
+  let press = null;
+  canvas.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    const x = ev.clientX - r.left;
+    const y = ev.clientY - r.top;
+    canvas.setPointerCapture(ev.pointerId);
+    const a = hitAnimal(x, y);
+    press = { id: ev.pointerId, x, y, animal: a, tree: a ? null : hitTree(x, y), dragging: false };
+  });
+
+  canvas.addEventListener('pointermove', (ev) => {
+    if (!press || ev.pointerId !== press.id || !press.tree) return;
+    const r = canvas.getBoundingClientRect();
+    const x = ev.clientX - r.left;
+    if (!press.dragging && Math.abs(x - press.x) < 8) return;
+    if (!press.dragging) {
+      press.dragging = true;
+      press.offset = treeX(press.tree) - press.x;
+    }
+    press.tree.x = clamp((x + press.offset) / W, 0.03, 0.97);
+  });
+
+  function endPress(ev, cancelled) {
+    if (!press || ev.pointerId !== press.id) return;
+    const p = press;
+    press = null;
+    if (p.dragging) {
+      save();
+      return;
+    }
+    if (cancelled) return;
+    if (p.animal) hello(p.animal);
+    else if (p.tree) rustle(p.tree);
+    else butterfly(p.x, p.y);
+  }
+  canvas.addEventListener('pointerup', (ev) => endPress(ev, false));
+  canvas.addEventListener('pointercancel', (ev) => endPress(ev, true));
+
+  // ---------- controls ----------
+
+  const previewCanvas = $('preview');
+
+  function sizeMini(cv) {
+    const r = cv.getBoundingClientRect();
+    const w = Math.max(1, Math.round(r.width * DPR));
+    const h = Math.max(1, Math.round(r.height * DPR));
+    if (cv.width !== w || cv.height !== h) {
+      cv.width = w;
+      cv.height = h;
+    }
+    return { w: r.width, h: r.height };
+  }
+
+  function miniTree(cv, look, fill) {
+    const { w, h } = sizeMini(cv);
+    if (w < 2) return;
+    const c = cv.getContext('2d');
+    c.setTransform(DPR, 0, 0, DPR, 0, 0);
+    c.clearRect(0, 0, w, h);
+    const bush = look.shape === 'bush';
+    const th = h * 0.9 * (fill || 1) * (bush ? 0.55 : 1);
+    c.save();
+    c.translate(w / 2, h * 0.95);
+    c.rotate(look.sway || 0);
+    c.scale(th, th);
+    F.drawTreeUnits(c, Object.assign({ seed: 7 }, look));
+    c.restore();
+  }
+
+  function miniAnimal(cv, look, fill, pose) {
+    const { w, h } = sizeMini(cv);
+    if (w < 2) return;
+    const c = cv.getContext('2d');
+    c.setTransform(DPR, 0, 0, DPR, 0, 0);
+    c.clearRect(0, 0, w, h);
+    const k = F.ANIMALS[look.kind];
+    const len = k.front - k.back;
+    const s = Math.min((w * 0.9) / len, (h * 0.86) / k.top) * (fill || 1);
+    const x = w / 2 - ((k.front + k.back) / 2) * s;
+    F.drawAnimal(c, look, x, h * 0.95, s, Object.assign({ facing: 1, t: 0 }, pose));
+  }
+
+  let previewBlink = 0;
+  function drawPreview() {
+    if (!state.panelOpen) return;
+    if (state.mode === 'trees') {
+      const sz = sizeOf(TREE_SIZES, state.tree.size);
+      miniTree(previewCanvas, Object.assign({ sway: Math.sin(clock * 0.8) * 0.02 }, state.tree), sz.value / 0.55);
+    } else {
+      previewBlink = (clock % 4) > 3.85;
+      const sz = sizeOf(ANIMAL_SIZES, state.animal.size);
+      miniAnimal(previewCanvas, state.animal, sz.value / 1.25, { t: clock, blink: previewBlink, tilt: Math.sin(clock * 1.2) * 0.08 });
+    }
+  }
+
+  function swatches(container, colors, key) {
+    container.innerHTML = '';
+    for (const [hex, name] of colors) {
+      const b = document.createElement('button');
+      b.className = 'swatch' + (hex === 'natural' ? ' natural' : '');
+      if (hex !== 'natural') b.style.setProperty('--c', hex);
+      b.setAttribute('aria-label', name);
+      b.title = name;
+      b.dataset.value = hex;
+      b.addEventListener('click', () => {
+        state[key].color = hex;
+        refreshControls();
+        save();
+      });
+      container.appendChild(b);
+    }
+  }
+
+  function lookButtons(container, items, key, field) {
+    container.innerHTML = '';
+    for (const item of items) {
+      const b = document.createElement('button');
+      b.className = 'look';
+      b.dataset.value = item.id;
+      b.setAttribute('aria-label', item.label);
+      const cv = document.createElement('canvas');
+      const label = document.createElement('span');
+      label.textContent = item.label;
+      b.append(cv, label);
+      b.addEventListener('click', () => {
+        state[key][field] = item.id;
+        refreshControls();
+        save();
+      });
+      container.appendChild(b);
+    }
+  }
+
+  function iconButtons(container, items, key) {
+    container.innerHTML = '';
+    for (const s of items) {
+      const b = document.createElement('button');
+      b.className = 'speed';
+      b.dataset.value = s.id;
+      b.setAttribute('aria-label', s.label);
+      b.title = s.label;
+      b.textContent = s.icon;
+      b.addEventListener('click', () => {
+        state[key] = s.id;
+        if (key === 'time') buildScene();
+        refreshControls();
+        save();
+      });
+      container.appendChild(b);
+    }
+  }
+
+  function markSelected(container, value) {
+    for (const b of container.children) {
+      const on = b.dataset.value === value;
+      b.classList.toggle('selected', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+
+  function refreshControls() {
+    for (const b of document.querySelectorAll('.mode')) {
+      const on = b.dataset.mode === state.mode;
+      b.classList.toggle('selected', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    for (const p of document.querySelectorAll('.page')) p.hidden = p.dataset.page !== state.mode;
+    markSelected($('times'), state.time);
+    markSelected($('speeds'), state.speed);
+
+    const tr = state.tree;
+    const an = state.animal;
+    markSelected($('shapes'), tr.shape);
+    markSelected($('leafColors'), tr.color);
+    markSelected($('treeSizes'), tr.size);
+    markSelected($('kinds'), an.kind);
+    markSelected($('animalColors'), an.color);
+    markSelected($('animalSizes'), an.size);
+
+    const nat = $('animalColors').querySelector('.natural');
+    nat.style.setProperty('--c', F.ANIMALS[an.kind].main);
+    nat.style.setProperty('--c2', F.ANIMALS[an.kind].light);
+
+    if (state.mode === 'trees') {
+      for (const b of $('shapes').children) miniTree(b.querySelector('canvas'), Object.assign({}, tr, { shape: b.dataset.value }));
+      for (const b of $('treeSizes').children) {
+        miniTree(b.querySelector('canvas'), tr, sizeOf(TREE_SIZES, b.dataset.value).value / 0.55);
+      }
+    } else {
+      for (const b of $('kinds').children) miniAnimal(b.querySelector('canvas'), Object.assign({}, an, { kind: b.dataset.value }));
+      for (const b of $('animalSizes').children) {
+        miniAnimal(b.querySelector('canvas'), an, sizeOf(ANIMAL_SIZES, b.dataset.value).value / 1.25);
+      }
+    }
+    updateCounts();
+  }
+
+  let lastCount = -1;
+  let lastMode = '';
+  function updateCounts() {
+    const isTrees = state.mode === 'trees';
+    const n = isTrees ? liveTrees().length : animals.filter((a) => !a.leaving).length;
+    const max = isTrees ? MAX_TREES : MAX_ANIMALS;
+    const label = isTrees
+      ? state.tree.shape === 'bush'
+        ? 'bush'
+        : 'tree'
+      : F.ANIMALS[state.animal.kind].label.toLowerCase();
+    $('add').textContent = '＋ Add ' + label;
+    $('add').setAttribute('aria-label', 'Add a ' + label);
+    $('add').disabled = n >= max;
+    $('remove').disabled = n === 0;
+    const badge = $('count');
+    badge.textContent = n;
+    badge.setAttribute('aria-label', isTrees ? n + ' trees' : n + ' animals');
+    if (lastCount !== -1 && n !== lastCount && lastMode === state.mode) bump(badge);
+    lastCount = n;
+    lastMode = state.mode;
+  }
+
+  function afterCountChange() {
+    updateCounts();
+    save();
+  }
+
+  function bump(el) {
+    el.classList.remove('bump');
+    void el.offsetWidth;
+    el.classList.add('bump');
+  }
+
+  // ---------- resizable divider ----------
+
+  const sideQuery = window.matchMedia('(orientation: landscape) and (max-height: 560px)');
+  const isSide = () => sideQuery.matches;
+
+  function clampPanel(px) {
+    const total = isSide() ? window.innerWidth : window.innerHeight;
+    const minPanel = isSide() ? 200 : 150;
+    const minScene = isSide() ? 160 : 140;
+    return clamp(px, minPanel, Math.max(minPanel, total - minScene - 22));
+  }
+
+  function applyPanelSize() {
+    const app = $('app');
+    const key = isSide() ? 'side' : 'bottom';
+    const frac = state.panelSize[key];
+    document.body.classList.toggle('side', isSide());
+    if (frac == null) {
+      app.style.removeProperty('--panel-size');
+      return;
+    }
+    const total = isSide() ? window.innerWidth : window.innerHeight;
+    app.style.setProperty('--panel-size', Math.round(clampPanel(frac * total)) + 'px');
+  }
+
+  function setupDivider() {
+    const divider = $('divider');
+    let dragging = false;
+    function moveTo(ev) {
+      const side = isSide();
+      const total = side ? window.innerWidth : window.innerHeight;
+      const pos = side ? ev.clientX : ev.clientY;
+      const px = clampPanel(total - pos - 11);
+      state.panelSize[side ? 'side' : 'bottom'] = px / total;
+      $('app').style.setProperty('--panel-size', Math.round(px) + 'px');
+    }
+    divider.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      dragging = true;
+      divider.setPointerCapture(ev.pointerId);
+      divider.classList.add('dragging');
+      document.body.classList.add('resizing');
+    });
+    divider.addEventListener('pointermove', (ev) => {
+      if (dragging) moveTo(ev);
+    });
+    const stop = () => {
+      if (!dragging) return;
+      dragging = false;
+      divider.classList.remove('dragging');
+      document.body.classList.remove('resizing');
+      save();
+    };
+    divider.addEventListener('pointerup', stop);
+    divider.addEventListener('pointercancel', stop);
+    divider.addEventListener('dblclick', () => {
+      state.panelSize[isSide() ? 'side' : 'bottom'] = null;
+      applyPanelSize();
+      save();
+    });
+    window.addEventListener('resize', applyPanelSize);
+  }
+
+  function setPanel(open) {
+    state.panelOpen = open;
+    document.body.classList.toggle('watching', !open);
+    resize();
+    if (open) refreshControls();
+    updateWakeLock();
+    save();
+  }
+
+  // Keep the screen on while just watching.
+  let wakeLock = null;
+  async function updateWakeLock() {
+    const want = !state.panelOpen && document.visibilityState === 'visible';
+    try {
+      if (want && !wakeLock && navigator.wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => {
+          wakeLock = null;
+        });
+      } else if (!want && wakeLock) {
+        await wakeLock.release();
+        wakeLock = null;
+      }
+    } catch (e) {
+      wakeLock = null;
+    }
+  }
+  document.addEventListener('visibilitychange', updateWakeLock);
+
+  // ---------- start ----------
+
+  function init() {
+    lookButtons($('shapes'), F.TREE_SHAPES, 'tree', 'shape');
+    swatches($('leafColors'), LEAF_COLORS, 'tree');
+    lookButtons($('treeSizes'), TREE_SIZES, 'tree', 'size');
+    lookButtons(
+      $('kinds'),
+      Object.entries(F.ANIMALS).map(([id, k]) => ({ id, label: k.label })),
+      'animal',
+      'kind'
+    );
+    swatches($('animalColors'), ANIMAL_COLORS, 'animal');
+    lookButtons($('animalSizes'), ANIMAL_SIZES, 'animal', 'size');
+    iconButtons($('times'), TIMES, 'time');
+    iconButtons($('speeds'), SPEEDS, 'speed');
+
+    for (const b of document.querySelectorAll('.mode')) {
+      b.addEventListener('click', () => {
+        state.mode = b.dataset.mode;
+        refreshControls();
+        $('panel').scrollTop = 0;
+        save();
+      });
+    }
+    $('add').addEventListener('click', (ev) => {
+      bump(ev.currentTarget);
+      if (state.mode === 'trees') addTree();
+      else addAnimal();
+    });
+    $('remove').addEventListener('click', (ev) => {
+      bump(ev.currentTarget);
+      if (state.mode === 'trees') removeTree();
+      else removeAnimal();
+    });
+    document.addEventListener('touchstart', () => {}, { passive: true }); // :active on iPhone
+
+    setupDivider();
+    applyPanelSize();
+    $('hidePanel').addEventListener('click', () => setPanel(false));
+    $('showPanel').addEventListener('click', () => setPanel(true));
+    const fsBtn = $('fullscreen');
+    if (document.fullscreenEnabled) {
+      fsBtn.addEventListener('click', () => {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else document.documentElement.requestFullscreen().catch(() => {});
+      });
+    } else {
+      fsBtn.hidden = true;
+    }
+    document.body.classList.toggle('watching', !state.panelOpen);
+
+    resize();
+    const treeLooks = Array.isArray(saved.trees) ? saved.trees : STARTER_TREES;
+    trees = treeLooks.slice(0, MAX_TREES).map(makeTree);
+    sortTrees();
+    const animalLooks = Array.isArray(saved.animals) ? saved.animals : STARTER_ANIMALS;
+    animals = animalLooks.slice(0, MAX_ANIMALS).filter((l) => F.ANIMALS[l.kind]).map(makeAnimal);
+    // Start everyone somewhere sensible: hiding behind trees, or on a branch.
+    for (const a of animals) {
+      if (kindOf(a).flies) {
+        const free = freePerches(a);
+        if (free.length) {
+          const c = pick(free);
+          const t = treeById(c.tree);
+          a.perch = perchKey(t, c.i);
+          a.st = 'perch';
+          a.tree = t.id;
+          a.perchI = c.i;
+          a.timer = rand(2, 8);
+          a.turnT = rand(1, 4);
+          const p = perchPoint(t, c.i);
+          a.x = p.x;
+          a.y = p.y;
+          a.facing = Math.random() < 0.5 ? -1 : 1;
+          continue;
+        }
+        bringIn(a);
+      } else {
+        const options = liveTrees().filter((t) => fits(a, t));
+        if (options.length) {
+          const t = pick(options);
+          a.st = 'hide';
+          a.tree = t.id;
+          a.timer = rand(0.3, 4);
+          a.x = treeX(t);
+          a.y = groundY - 1;
+        } else {
+          a.st = 'out';
+          a.timer = rand(0, 3);
+        }
+      }
+    }
+    refreshControls();
+    updateWakeLock();
+
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => {
+        resize();
+        if (state.panelOpen) refreshControls();
+      }).observe(canvas.parentElement);
+    } else {
+      window.addEventListener('resize', resize);
+    }
+
+    requestAnimationFrame((t) => {
+      last = t;
+      requestAnimationFrame(frame);
+    });
+  }
+
+  init();
+
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+})();
