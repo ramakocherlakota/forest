@@ -456,3 +456,16 @@ body.watching .fab {
   opacity: 1;
   transform: translate(-50%, -50%) scale(1);
 }
+
+/* Labeled rows for season, time of day and speed */
+.row.bottom.ctls {
+  align-items: flex-end;
+  gap: 4px 16px;
+  margin-top: 6px;
+}
+.ctl {
+  margin-top: 0;
+}
+.row.bottom.ctls .speeds {
+  margin-right: 0;
+}

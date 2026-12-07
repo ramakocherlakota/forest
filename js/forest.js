@@ -319,9 +319,119 @@
     ctx.restore();
   }
 
+  // ----- bare branches (fall and winter) -----
+
+  /**
+   * Draw bare branches growing from (x, y) and return the twig tips.
+   * b: { x, y, angles, len, w, depth, spread, color }
+   */
+  function bareBranches(ctx, tree, b, snow) {
+    const rnd = seededRandom((tree.seed || 1) + 11);
+    const tips = [];
+    ctx.lineCap = 'round';
+    const seg = (x, y, a, len, w, d) => {
+      const bend = (rnd() - 0.5) * 0.5;
+      const ex = x + Math.sin(a) * len;
+      const ey = y - Math.cos(a) * len;
+      const cx = x + Math.sin(a + bend) * len * 0.5;
+      const cy = y - Math.cos(a + bend) * len * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(cx, cy, ex, ey);
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = w;
+      ctx.stroke();
+      if (snow > 0.01 && Math.abs(Math.sin(a)) > 0.2) {
+        // A little line of snow on top of the more level branches.
+        ctx.save();
+        ctx.globalAlpha *= snow;
+        ctx.translate(0, -w * 0.5);
+        ctx.strokeStyle = SNOW;
+        ctx.lineWidth = Math.max(w * 0.85, 0.012);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (d > 1) {
+        const n = 2 + (rnd() < 0.4 ? 1 : 0);
+        for (let k = 0; k < n; k++) {
+          const na = a + (k - (n - 1) / 2) * b.spread + (rnd() - 0.5) * 0.25;
+          seg(ex, ey, na, len * (0.62 + rnd() * 0.15), w * 0.62, d - 1);
+        }
+      } else {
+        tips.push([ex, ey]);
+      }
+    };
+    for (const a of b.angles) seg(b.x, b.y, a + (rnd() - 0.5) * 0.15, b.len * (0.9 + rnd() * 0.2), b.w, b.depth);
+    ctx.lineWidth = 0.012;
+    return tips;
+  }
+
+  /** Little blossoms on the bare twigs at the start of spring. */
+  function tipBlooms(ctx, tree, tips, amt) {
+    if (amt <= 0.01 || !tips.length) return;
+    const rnd = seededRandom((tree.seed || 1) + 13);
+    ctx.save();
+    ctx.globalAlpha *= amt;
+    for (const [x, y] of tips) {
+      if (rnd() < 0.3) continue;
+      flower(ctx, x, y, 0.022, rnd() < 0.5 ? '#ffffff' : '#ffc8dd', '#ffd166');
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Draw the leaves (fn) with only some of them left: leaves 1 = all, 0 = none.
+   * They go in patches, so the branches show through as they fall.
+   */
+  function withLeaves(ctx, tree, list, leaves, fn) {
+    if (leaves >= 0.999) return fn();
+    if (leaves <= 0.001) return;
+    const rnd = seededRandom((tree.seed || 1) + 31);
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (const [cx, cy, r] of list) {
+      x0 = Math.min(x0, cx - r);
+      x1 = Math.max(x1, cx + r);
+      y0 = Math.min(y0, cy - r);
+      y1 = Math.max(y1, cy + r);
+    }
+    const inside = (x, y) => list.some(([cx, cy, r]) => (x - cx) ** 2 + (y - cy) ** 2 < r * r);
+    const N = 36;
+    const r = Math.max(0.07, Math.sqrt(((x1 - x0) * (y1 - y0)) / N) * 0.62);
+    const pts = [];
+    for (let tries = 0; pts.length < N && tries < 600; tries++) {
+      const x = x0 + rnd() * (x1 - x0);
+      const y = y0 + rnd() * (y1 - y0);
+      if (inside(x, y)) pts.push([x, y]);
+    }
+    // The leaves that are left, in soft round clumps.
+    const n = leaves * pts.length;
+    const clumps = [];
+    for (let i = 0; i < Math.ceil(n); i++) {
+      const k = i < Math.floor(n) ? 1 : n - Math.floor(n);
+      clumps.push([pts[i][0], pts[i][1], r * 0.8 * (0.5 + 0.5 * k)]);
+    }
+    if (!clumps.length) return;
+    const c = tree.color;
+    blobs(ctx, clumps, shade(c, -0.3), 0.012, 0.012);
+    blobs(ctx, clumps, c, 0);
+    const dots = seededRandom((tree.seed || 1) + 41);
+    for (const [x, y, cr] of clumps) {
+      circ(ctx, x - cr * 0.3, y - cr * 0.3, cr * 0.35, shade(c, 0.2));
+      if (dots() < 0.7) circ(ctx, x + cr * 0.25, y + cr * 0.2, cr * 0.12, shade(c, -0.18));
+      if (tree.shape === 'blossom') flower(ctx, x, y - cr * 0.1, 0.028, shade(c, 0.55), '#ffd166');
+    }
+    snowOnBlobs(ctx, clumps, tree.snow || 0);
+  }
+
+  const TALL_BLOBS = [[0, -0.2, 0.13], [0, -0.38, 0.17], [0, -0.58, 0.17], [0, -0.76, 0.13], [0, -0.9, 0.08]];
+
   function drawTreeUnits(ctx, tree) {
     const snow = tree.snow || 0;
     const bloom = tree.bloom || 0;
+    const leaves = tree.leaves == null ? 1 : tree.leaves;
     const rnd = seededRandom(tree.seed || 1);
     const c = tree.color;
     ctx.lineJoin = 'round';
@@ -427,8 +537,13 @@
         ctx.moveTo(0.02 * bx, -0.36);
         ctx.quadraticCurveTo(0.12 * bx, -0.4, 0.24 * bx, -0.435);
         ctx.stroke();
-        circ(ctx, 0.25 * bx, -0.45, 0.03, c);
+        if (leaves > 0.3) circ(ctx, 0.25 * bx, -0.45, 0.03, c);
         ctx.lineWidth = 0.012;
+        const tips =
+          leaves < 0.999
+            ? bareBranches(ctx, tree, { x: 0, y: -0.4, angles: [-0.8, -0.3, 0.2, 0.7], len: 0.24, w: 0.042, depth: 4, spread: 0.5, color: blossom ? '#7a5240' : TRUNK }, snow)
+            : [];
+        withLeaves(ctx, tree, ROUND_BLOBS, leaves, () => {
         roundCanopy(ctx, tree, rnd);
         if (!blossom) bloomOnBlobs(ctx, ROUND_BLOBS, bloom, tree.seed || 1, 16);
         if (blossom) {
@@ -441,6 +556,8 @@
           bloomOnBlobs(ctx, ROUND_BLOBS, bloom, tree.seed || 1, 12);
         }
         snowOnBlobs(ctx, ROUND_BLOBS, snow);
+        });
+        tipBlooms(ctx, tree, tips, bloom * (1 - leaves));
         break;
       }
 
@@ -466,6 +583,10 @@
         ctx.quadraticCurveTo(-0.09, -0.45, -0.17, -0.46);
         ctx.stroke();
         ctx.lineWidth = 0.012;
+        const tips =
+          leaves < 0.999
+            ? bareBranches(ctx, tree, { x: 0, y: -0.6, angles: [-0.75, -0.3, 0.1, 0.5, 0.85], len: 0.16, w: 0.024, depth: 4, spread: 0.45, color: '#d9d2c4' }, snow)
+            : [];
         // Light, airy leaves.
         const blobList = [];
         for (let i = 0; i < 12; i++) {
@@ -473,6 +594,7 @@
           blobList.push([Math.cos(a) * 0.15, -0.74 + Math.sin(a) * 0.19, 0.09 + rnd() * 0.03]);
         }
         blobList.push([0, -0.74, 0.17]);
+        withLeaves(ctx, tree, blobList, leaves, () => {
         blobs(ctx, blobList, shade(c, -0.25), 0.01, 0.012);
         blobs(ctx, blobList, c, 0);
         ctx.save();
@@ -483,6 +605,8 @@
         ctx.restore();
         bloomOnBlobs(ctx, blobList, bloom, tree.seed || 1, 14);
         snowOnBlobs(ctx, blobList, snow);
+        });
+        tipBlooms(ctx, tree, tips, bloom * (1 - leaves));
         break;
       }
 
@@ -492,6 +616,11 @@
         ctx.fill();
         ctx.strokeStyle = TREE_LINE;
         ctx.stroke();
+        const tips =
+          leaves < 0.999
+            ? bareBranches(ctx, tree, { x: 0, y: -0.1, angles: [-0.1, 0.02, 0.12], len: 0.3, w: 0.03, depth: 3, spread: 0.22, color: TRUNK }, snow)
+            : [];
+        withLeaves(ctx, tree, TALL_BLOBS, leaves, () => {
         const path = () => {
           ctx.beginPath();
           ctx.moveTo(0, -1);
@@ -545,6 +674,8 @@
           ctx.globalAlpha /= snow;
         }
         ctx.restore();
+        });
+        tipBlooms(ctx, tree, tips, bloom * (1 - leaves));
         break;
       }
 
@@ -628,6 +759,11 @@
           [0.2, -0.55, 0.36],
           [0, -0.3, 0.32],
         ];
+        const tips =
+          leaves < 0.999
+            ? bareBranches(ctx, tree, { x: 0, y: 0, angles: [-1.1, -0.65, -0.2, 0.2, 0.65, 1.1], len: 0.4, w: 0.05, depth: 3, spread: 0.5, color: '#6b4a33' }, snow)
+            : [];
+        withLeaves(ctx, tree, list, leaves, () => {
         blobs(ctx, list, shade(c, -0.3), 0.012, 0.012);
         blobs(ctx, list, c, 0);
         ctx.save();
@@ -647,6 +783,8 @@
         }
         bloomOnBlobs(ctx, list, bloom, tree.seed || 1, 10);
         snowOnBlobs(ctx, list, snow);
+        });
+        tipBlooms(ctx, tree, tips, bloom * (1 - leaves));
         break;
       }
     }

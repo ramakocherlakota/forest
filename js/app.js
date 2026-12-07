@@ -77,7 +77,8 @@
     { id: 'winter', icon: '❄️', label: 'Winter' },
   ];
   // Where the year stops for each season (0 spring, 1 summer, 2 fall, 3 winter).
-  const FIXED_SEASON = { spring: 0, summer: 1, fall: 2, winter: 3 };
+  // Spring and summer in the middle of the season, fall early (while the leaves are still on), winter in the middle.
+  const FIXED_SEASON = { spring: 0.5, summer: 1.5, fall: 2.12, winter: 3.5 };
   const FALL_COLORS = ['#e76f51', '#f4a261', '#ffb703', '#d62828', '#e9c46a', '#f77f00'];
 
   const MAX_TREES = 12;
@@ -198,7 +199,7 @@
     speed: saved.speed || (reduceMotion ? 'slow' : 'medium'),
     timeMode: TIMES.some((t) => t.id === saved.timeMode) ? saved.timeMode : 'cycle',
     season: SEASONS.some((t) => t.id === saved.season) ? saved.season : 'cycle',
-    yr: typeof saved.yr === 'number' ? ((saved.yr % 4) + 4) % 4 : 1,
+    yr: typeof saved.yr === 'number' ? ((saved.yr % 4) + 4) % 4 : 1.5,
     tod: typeof saved.tod === 'number' ? saved.tod % 1 : 0.2,
     panelOpen: typeof saved.panelOpen === 'boolean' ? saved.panelOpen : true,
     panelSize: Object.assign({ bottom: null, side: null }, saved.panelSize),
@@ -592,18 +593,24 @@
       const step = Math.sign(d) * Math.min(Math.abs(d), dt * 0.5);
       state.yr = (((state.yr + step) % 4) + 4) % 4;
     }
-    // Going round the year, each season stays a while and then changes gently.
-    let e = state.yr;
-    if (state.season === 'cycle') {
-      const i = Math.floor(e);
-      e = i + ease(clamp((e - i - 0.7) / 0.3, 0, 1));
-    }
+    // Each season stays a while and then changes gently into the next.
+    const y = state.yr;
+    const yi = Math.floor(y);
+    const e = yi + ease(clamp((y - yi - 0.7) / 0.3, 0, 1));
     const i = Math.floor(e) % 4;
     const f = e - Math.floor(e);
     SW = [0, 0, 0, 0];
     SW[i] += 1 - f;
     SW[(i + 1) % 4] += f;
+    // Leaves: they come out in early spring, stay all summer, fall off through
+    // the autumn, and the trees are bare all winter.
+    const yf = y - yi;
+    if (yi % 4 === 0) LEAVES = ease(clamp((yf - 0.05) / 0.4, 0, 1));
+    else if (yi % 4 === 1) LEAVES = 1;
+    else if (yi % 4 === 2) LEAVES = 1 - ease(clamp((yf - 0.15) / 0.75, 0, 1));
+    else LEAVES = 0;
   }
+  let LEAVES = 1;
 
   function mixColors(list, weights) {
     let r = 0;
@@ -638,7 +645,8 @@
       const fall = FALL_COLORS[(t.seed >>> 3) % FALL_COLORS.length];
       color = mixColors([lighten(c, 0.22), c, mixColors([c, fall], [0.15, 0.85]), mixColors([c, '#e3edf2'], [0.3, 0.7])], SW);
     }
-    return Object.assign({}, t, { color, snow: SW[3], bloom: SW[0] });
+    const leaves = t.shape === 'pine' || t.shape === 'stump' ? 1 : LEAVES;
+    return Object.assign({}, t, { color, snow: SW[3], bloom: SW[0], leaves });
   }
 
   // ---------- trees ----------
@@ -1662,7 +1670,7 @@
 
   function leavesFrom(t) {
     const h = treeH(t);
-    const n = t.shape === 'stump' ? 0 : t.shape === 'bush' ? 4 : 7;
+    const n = Math.round((t.shape === 'stump' ? 0 : t.shape === 'bush' ? 4 : 7) * (t.shape === 'pine' ? 1 : LEAVES));
     const sc = seasonTree(t).color;
     const color = t.shape === 'blossom' && SW[2] < 0.5 ? F.shade(t.color, 0.5) : sc;
     for (let i = 0; i < n; i++) {
@@ -1827,7 +1835,9 @@
     if (SW[0] > 0.2 && want(1.2 * SW[0])) {
       weather.push({ type: 'petal', x: rand(0, W), y: -8, vx: rand(8, 22), vy: rand(16, 28), r: rand(3, 4.5), ph: Math.random() * TAU, color: pick(['#ffc8dd', '#ffffff', '#ffafcc']) });
     }
-    if (SW[2] > 0.2 && want(1.6 * SW[2])) {
+    // Lots of leaves come down while the trees are losing them.
+    const dropping = LEAVES > 0.02 && LEAVES < 0.98 && SW[0] < 0.5 ? 4 : 0;
+    if (SW[2] > 0.2 && want((1.2 + dropping) * SW[2])) {
       weather.push({ type: 'leaf', x: rand(0, W), y: -8, vx: rand(-12, 12), vy: rand(22, 36), r: rand(4, 6), ph: Math.random() * TAU, color: pick(FALL_COLORS) });
     }
     if (SW[1] > 0.5 && sky.dark < 0.3 && want(0.08 * SW[1]) && particles.filter((p) => p.type === 'fly').length < 3) {
