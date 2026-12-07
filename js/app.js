@@ -1960,12 +1960,59 @@
   }
 
   let press = null;
+  // ---------- pinch and wheel zoom (binoculars) ----------
+
+  const ZOOM_MIN = 1.3;
+  const ZOOM_MAX = 5;
+  const touches = new Map(); // pointer id -> {x, y}
+  let pinch = null;
+
+  /** Zoom to z, keeping the world point under (sx, sy) in place. */
+  function zoomAround(z, sx, sy, w) {
+    look.z = clamp(z, ZOOM_MIN, ZOOM_MAX);
+    look.tx = w.x - (sx - W / 2) / look.z;
+    look.ty = w.y - (sy - H / 2) / look.z;
+    clampLook();
+  }
+
+  function pinchInfo() {
+    const [a, b] = [...touches.values()];
+    return { d: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  }
+
+  canvas.addEventListener(
+    'wheel',
+    (ev) => {
+      if (look.mode !== 'on' || look.e < 1) return;
+      ev.preventDefault();
+      const r = canvas.getBoundingClientRect();
+      const x = ev.clientX - r.left;
+      const y = ev.clientY - r.top;
+      zoomAround(look.z * Math.exp(-ev.deltaY * 0.0015), x, y, toWorld(x, y));
+    },
+    { passive: false }
+  );
+
   canvas.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
     const r = canvas.getBoundingClientRect();
     const x = ev.clientX - r.left;
     const y = ev.clientY - r.top;
     canvas.setPointerCapture(ev.pointerId);
+    touches.set(ev.pointerId, { x, y });
+    if (touches.size >= 2) {
+      // A second finger: pinch to zoom (only with the binoculars up).
+      if (press && !press.panning) {
+        // The first finger is no longer a tap.
+        const t = touches.get(press.id) || press;
+        Object.assign(press, { panning: true, lx: t.x, ly: t.y });
+      }
+      if (look.mode === 'on' && touches.size === 2) {
+        const pi = pinchInfo();
+        pinch = { d: pi.d, z: look.z, w: toWorld(pi.x, pi.y) };
+      }
+      return;
+    }
     const star = hitShootingStar(x, y);
     if (star) {
       press = { id: ev.pointerId, x, y, star };
@@ -1978,9 +2025,16 @@
   });
 
   canvas.addEventListener('pointermove', (ev) => {
-    if (!press || ev.pointerId !== press.id || press.star) return;
     const r = canvas.getBoundingClientRect();
     const x = ev.clientX - r.left;
+    if (touches.has(ev.pointerId)) touches.set(ev.pointerId, { x, y: ev.clientY - r.top });
+    if (pinch) {
+      if (look.mode !== 'on' || touches.size < 2) return;
+      const pi = pinchInfo();
+      zoomAround((pinch.z * pi.d) / pinch.d, pi.x, pi.y, pinch.w);
+      return;
+    }
+    if (!press || ev.pointerId !== press.id || press.star) return;
     if (look.mode === 'on') {
       // Dragging while looking through the binoculars moves the view.
       const y = ev.clientY - r.top;
@@ -2007,14 +2061,22 @@
   });
 
   function endPress(ev, cancelled) {
+    touches.delete(ev.pointerId);
+    if (pinch && touches.size < 2) {
+      pinch = null;
+      // Keep panning with the finger that is still down.
+      const [id, t] = [...touches.entries()][0] || [];
+      press = id != null ? { id, x: t.x, y: t.y, lx: t.x, ly: t.y, panning: true } : null;
+      return;
+    }
     if (!press || ev.pointerId !== press.id) return;
     const p = press;
     press = null;
-    if (p.panning) return;
     if (p.dragging) {
       save();
       return;
     }
+    if (p.panning) return;
     if (cancelled) return;
     if (p.star) {
       if (shooting.includes(p.star)) makeWish(p.star);
