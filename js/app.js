@@ -55,6 +55,12 @@
     { shape: 'blossom', color: '#ffafcc', size: 'small', x: 0.8, z: 0.7 },
     { shape: 'pine', color: '#40916c', size: 'medium', x: 0.94, z: 0.1 },
   ];
+  // A big bear and a little cub.
+  const BEAR_FAMILY = [
+    { kind: 'bear', color: 'natural', size: 'large' },
+    { kind: 'bear', color: 'natural', size: 'small' },
+  ];
+
   const STARTER_ANIMALS = [
     { kind: 'fox', color: 'natural', size: 'medium' },
     { kind: 'bunny', color: 'natural', size: 'medium' },
@@ -65,6 +71,7 @@
     { kind: 'owl', color: 'natural', size: 'medium' },
     { kind: 'raccoon', color: 'natural', size: 'medium' },
     { kind: 'bat', color: 'natural', size: 'medium' },
+    ...BEAR_FAMILY,
   ];
 
   // One whole day and night takes this many seconds at medium speed.
@@ -117,6 +124,7 @@
             panelOpen: state.panelOpen,
             panelSize: state.panelSize,
             sound: state.sound,
+            bears: 1,
             trees: trees.filter((t) => !t.leaving).map((t) => ({
               shape: t.shape, color: t.color, size: t.size, x: t.x, z: t.z, seed: t.seed,
             })),
@@ -1286,6 +1294,7 @@
     bird: [['preen', 1.4], ['hop', 0.7], ['flutter', 0.8], ['look', 2]],
     owl: [['look', 2.4], ['yawn', 1.6], ['blink', 0.6]],
     bat: [['yawn', 1.6], ['flutter', 0.9], ['lick', 1.3]],
+    bear: [['stand', 2.6], ['lick', 1.3], ['scratch', 1.5], ['yawn', 1.6], ['look', 2.2], ['stand', 2.6]],
   };
 
   /** While we watch, animals do little things now and then. */
@@ -1307,7 +1316,7 @@
     }
     a.actT -= dt;
     if (a.actT > 0) return;
-    const list = asleep(a) ? ACTS.sleepy : k.flies ? ACTS[a.kind] || ACTS.bird : ACTS.ground;
+    const list = asleep(a) ? ACTS.sleepy : k.flies ? ACTS[a.kind] || ACTS.bird : ACTS[a.kind] || ACTS.ground;
     const [type, dur] = pick(list);
     a.act = { type, t0: a.t, dur };
     if (type === 'hop') a.hop = 1;
@@ -1676,6 +1685,9 @@
         case 'look':
           pose.tilt = Math.sin(k * TAU) * 0.3;
           break;
+        case 'stand':
+          pose.tilt = Math.min(1, Math.sin(k * Math.PI) * 1.8) * 0.55 + Math.sin(a.t * 3) * 0.08;
+          break;
         case 'preen':
           pose.tilt = Math.sin(k * Math.PI) * 0.7;
           break;
@@ -1981,7 +1993,10 @@
       // Up close: it answers in its own voice, mouth and all.
       Sound.voice(a.kind);
       if (a.watchTree != null) {
-        a.act = { type: 'say', t0: a.t, dur: a.kind === 'owl' ? 1.1 : 0.6 };
+        a.act =
+          a.kind === 'bear'
+            ? { type: 'stand', t0: a.t, dur: 2.4 }
+            : { type: 'say', t0: a.t, dur: a.kind === 'owl' ? 1.1 : 0.6 };
         a.hop = 0;
       }
     } else {
@@ -2520,7 +2535,11 @@
     const treeLooks = Array.isArray(saved.trees) ? saved.trees : STARTER_TREES;
     trees = treeLooks.slice(0, MAX_TREES).map(makeTree);
     sortTrees();
-    const animalLooks = Array.isArray(saved.animals) ? saved.animals : STARTER_ANIMALS;
+    let animalLooks = Array.isArray(saved.animals) ? saved.animals : STARTER_ANIMALS;
+    // Forests saved before the bears arrived get a bear family once.
+    if (Array.isArray(saved.animals) && !saved.bears && !animalLooks.some((l) => l.kind === 'bear')) {
+      animalLooks = animalLooks.concat(BEAR_FAMILY).slice(-MAX_ANIMALS);
+    }
     animals = animalLooks.slice(0, MAX_ANIMALS).filter((l) => F.ANIMALS[l.kind]).map(makeAnimal);
     // Start everyone somewhere sensible: hiding behind trees, or on a branch.
     for (const a of animals) {

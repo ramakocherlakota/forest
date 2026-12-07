@@ -8,6 +8,7 @@ A calm, phone-friendly forest. Plant trees and watch cute animals peek out from 
 - **Gentle sounds** (off until you turn them on): a note for each animal, rustling leaves, birds chirping and owls hooting now and then.
 - **Day and night:** the sun moves slowly across the sky and sets, the sky turns to sunset and then night, and the moon and stars come out, then dawn again (about four minutes for a whole day). Or pick ☀️ day, 🌅 sunset or 🌙 night to stay there.
 - **Night animals:** at night the day animals go to sleep (little z's float up), and owls, bats, raccoons, hedgehogs and foxes come out. A couple of bats visit every night, with fireflies all around and a shooting star now and then.
+- **Bears:** a big bear and a little cub live in the forest. Bears like to stand up on their back legs to have a look around, especially when you say hello through the binoculars.
 - **Make a wish:** tap a shooting star to catch it, and it bursts into sparkles so you can make a wish.
 - **Binoculars:** tap the binoculars (top left), then tap a tree to look closer. The animals who live there come out and stay while you watch, licking their noses, scratching, yawning, wagging and looking around (sleepy ones just peek out and snooze). Tap an animal up close and it answers in its own little voice (with sound on). Drag to look around, and pinch (or use the mouse wheel) to zoom in and out. Tap outside the lenses or the ✕ to put the binoculars down.
 - Three speeds, and **Just watch** to hide the controls. The screen stays on while you watch.

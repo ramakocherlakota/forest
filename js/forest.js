@@ -452,7 +452,7 @@
     squirrel: { label: 'Squirrel', main: '#c0632b', light: '#fbe3c8', front: 0.29, back: -0.5, top: 0.88, head: [0.12, -0.5, 0.14], scale: 0.75, hops: true, active: 'day', nose: [0.26, -0.48] },
     hedgehog: { label: 'Hedgehog', main: '#7a5a42', light: '#f2d6b3', front: 0.42, back: -0.4, top: 0.44, head: [0.24, -0.17, 0.13], scale: 0.75, active: 'night', nose: [0.42, -0.145] },
     raccoon: { label: 'Raccoon', main: '#8d8f96', light: '#eeeef0', front: 0.5, back: -0.66, top: 0.8, head: [0.25, -0.55, 0.18], scale: 0.95, active: 'night', nose: [0.46, -0.51] },
-    bear: { label: 'Bear cub', main: '#8b5a3c', light: '#e8c7a0', front: 0.53, back: -0.4, top: 0.87, head: [0.25, -0.6, 0.2], scale: 1.1, active: 'day', nose: [0.48, -0.58] },
+    bear: { label: 'Bear', main: '#8b5a3c', light: '#e8c7a0', front: 0.53, back: -0.4, top: 0.87, head: [0.25, -0.6, 0.2], scale: 1.1, active: 'day', nose: [0.48, -0.58] },
     bird: { label: 'Bird', main: '#4d96ff', light: '#ffc89a', front: 0.38, back: -0.5, top: 0.66, head: [0.15, -0.5, 0.15], scale: 0.55, flies: true, active: 'day', nose: [0.38, -0.5] },
     owl: { label: 'Owl', main: '#9c7a5b', light: '#f1e3cf', front: 0.32, back: -0.32, top: 0.92, head: [0, -0.62, 0.2], scale: 0.72, flies: true, active: 'night', nose: [0, -0.53] },
     bat: { label: 'Bat', main: '#6b5a7e', light: '#d7c7e6', front: 0.55, back: -0.55, top: 0.82, head: [0, -0.55, 0.15], scale: 0.62, flies: true, active: 'night', nose: [0, -0.515] },
@@ -706,12 +706,24 @@
 
     bear(ctx, c, p, k) {
       const [f1, f2, b1, b2] = swing(p);
+      // Standing up on the back legs to have a look around.
+      const act = p.act;
+      const st = act && act.type === 'stand' ? Math.min(1, Math.sin(Math.min(1, Math.max(0, act.k)) * Math.PI) * 1.8) : 0;
+      if (st) {
+        leg(ctx, -0.2, -0.22, 0.18, 0, 0.11, c.dark);
+        leg(ctx, -0.12, -0.22, 0.18, 0, 0.12, c.mid);
+        ctx.save();
+        ctx.translate(-0.16, -0.22);
+        ctx.rotate(-st * 1.05);
+        ctx.translate(0.16, 0.22);
+      }
       circ(ctx, -0.34, -0.4, 0.05, c.main, OUT);
-      leg(ctx, -0.2, -0.22, 0.18, b1, 0.11, c.dark);
-      leg(ctx, 0.14, -0.22, 0.18, f1, 0.11, c.dark);
+      if (!st) leg(ctx, -0.2, -0.22, 0.18, b1, 0.11, c.dark);
+      leg(ctx, 0.14, -0.22, st ? 0.15 : 0.18, st ? -0.7 * st : f1, 0.11, c.dark);
       ell(ctx, -0.04, -0.35, 0.31, 0.22, 0, c.main, OUT);
-      leg(ctx, -0.12, -0.22, 0.18, b2, 0.12, c.mid);
-      leg(ctx, 0.22, -0.22, 0.18, f2, 0.12, c.mid);
+      if (st) ell(ctx, 0.0, -0.3, 0.2, 0.13, 0, c.light); // tummy
+      if (!st) leg(ctx, -0.12, -0.22, 0.18, b2, 0.12, c.mid);
+      leg(ctx, 0.22, -0.22, st ? 0.15 : 0.18, st ? -0.45 * st : f2, 0.12, c.mid);
       withHead(ctx, k, p, () => {
         circ(ctx, 0.12, -0.77, 0.07, c.main, OUT);
         circ(ctx, 0.12, -0.77, 0.04, c.light);
@@ -723,6 +735,7 @@
         eye(ctx, 0.31, -0.66, 0.033, p.blink);
         blush(ctx, 0.27, -0.53, 0.045);
       });
+      if (st) ctx.restore();
     },
 
     bird(ctx, c, p, k) {
