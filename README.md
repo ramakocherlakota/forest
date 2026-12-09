@@ -13,6 +13,7 @@ A calm, phone-friendly forest. Plant trees and watch cute animals peek out from 
 - **Bears:** a big bear and a little cub live in the forest. Bears like to stand up on their back legs to have a look around, especially when you say hello through the binoculars.
 - **Make a wish:** tap a shooting star to catch it, and it bursts into sparkles so you can make a wish.
 - **Binoculars:** tap the binoculars (top left), then tap a tree to look closer. The animals who live there come out and stay while you watch, licking their noses, scratching, yawning, wagging and looking around (sleepy ones just peek out and snooze). Tap an animal up close and it answers in its own little voice (with sound on). Drag to look around, and pinch (or use the mouse wheel) to zoom in and out. Tap outside the lenses or the ✕ to put the binoculars down.
+- **Remove…** shows everything that is there, grouped by kind ("2 bears, 3 pine trees"), with a little picture of each one: tap the one that should go.
 - Three speeds, and **Just watch** to hide the controls. The screen stays on while you watch.
 
 Plain HTML, CSS and JavaScript with no build step. It works offline once it has loaded, and you can add it to the home screen. Everything is saved on this device only.

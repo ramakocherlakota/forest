@@ -469,3 +469,114 @@ body.watching .fab {
 .row.bottom.ctls .speeds {
   margin-right: 0;
 }
+
+/* ---------- choosing which one to remove ---------- */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  background: rgba(30, 40, 30, 0.35);
+}
+
+.modal[hidden] {
+  display: none;
+}
+
+.modal .card {
+  width: min(460px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 14px 12px;
+  border-radius: 22px;
+  background: #fffdf6;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25);
+  animation: cardIn 0.22s ease-out;
+}
+
+@keyframes cardIn {
+  from { transform: translateY(14px) scale(0.97); opacity: 0; }
+}
+
+.modal h2 {
+  margin: 0 2px;
+  font-size: 20px;
+}
+
+.modal .hint {
+  margin: 2px 2px 6px;
+}
+
+#pickerList {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.pgroup h3 {
+  margin: 10px 2px 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pitems {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 2px 4px;
+}
+
+.pitem {
+  position: relative;
+  width: 76px;
+  height: 64px;
+  padding: 3px;
+  border-radius: 14px;
+  background: #eef6e4;
+  border: 2px solid #cfe6b8;
+  transition: transform 0.25s, opacity 0.25s;
+}
+
+.pitem canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.pitem .px {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #cfe6b8;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  color: #8a5a5a;
+}
+
+.pitem:active {
+  transform: scale(0.94);
+}
+
+.pitem.gone {
+  transform: scale(0.4);
+  opacity: 0;
+}
+
+#pickerDone {
+  margin-top: 12px;
+  align-self: center;
+  min-width: 120px;
+}

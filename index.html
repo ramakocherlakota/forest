@@ -43,7 +43,7 @@
           </div>
           <div class="actions">
             <button id="add" class="big primary">＋ Add tree</button>
-            <button id="remove" class="big">－ Remove one</button>
+            <button id="remove" class="big">－ Remove…</button>
           </div>
         </div>
       </div>
@@ -83,6 +83,15 @@
         <button id="hidePanel" class="small" aria-label="Just watch" title="Hide controls">Just watch ▾</button>
       </div>
     </section>
+
+    <div id="picker" class="modal" hidden>
+      <div class="card" role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
+        <h2 id="pickerTitle">Which one should go?</h2>
+        <p class="hint">Tap the one that should go.</p>
+        <div id="pickerList"></div>
+        <button id="pickerDone" class="big primary">Done</button>
+      </div>
+    </div>
   </main>
 
   <script src="js/forest.js"></script>
