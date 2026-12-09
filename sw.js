@@ -1,6 +1,7 @@
 // Offline support. Network first (so updates show up right away),
 // falling back to the cached copy when there is no connection.
-const CACHE = 'forest-v14';
+// Always ask the server (no-cache), so the page never mixes new and old files.
+const CACHE = 'forest-v15';
 const ASSETS = [
   './',
   'index.html',
@@ -14,7 +15,7 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -30,7 +31,7 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
